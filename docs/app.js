@@ -201,8 +201,8 @@ function ensureJobJumpControls() {
   const downButton = document.createElement("button");
   downButton.type = "button";
   downButton.className = "job-jump-button";
-  downButton.setAttribute("aria-label", "Hoppa till nasta annons");
-  downButton.title = "Nasta annons";
+  downButton.setAttribute("aria-label", "Hoppa till nästa annons");
+  downButton.title = "Nästa annons";
   downButton.innerHTML = '<span aria-hidden="true">&#8595;</span>';
 
   upButton.addEventListener("click", () => {
@@ -1018,9 +1018,31 @@ function persistState() {
   );
 }
 
+// Dubblettnyckeln. Allmanna titlar ("Lakare", "ST-lakare") ar inte samma jobb bara for att de heter lika:
+// korta titlar kraver samma ort, och riktigt korta aven samma arbetsgivare (annars halls annonsen for sig).
+function getDuplicateKey(job) {
+  if (!job.duplicateHintKey) {
+    return "";
+  }
+
+  const words = normalizeLookup(job.title || "").split(/[\s-]+/).filter(Boolean).length;
+  if (words > 4) {
+    return job.duplicateHintKey;
+  }
+
+  const location = normalizeLookup(job.location || "");
+  if (words > 2) {
+    return `${job.duplicateHintKey}|${location}`;
+  }
+
+  const employer = normalizeLookup(job.employer || "");
+  return `${job.duplicateHintKey}|${location}|${employer || job.link || job.id}`;
+}
+
 function getMergedGroupKey(job, duplicateCounts) {
-  const duplicateCount = duplicateCounts.get(job.duplicateHintKey) ?? 0;
-  return duplicateCount > 1 ? `duplicate:${job.duplicateHintKey}` : `history:${job.historyKey || job.id}`;
+  const key = getDuplicateKey(job);
+  const duplicateCount = duplicateCounts.get(key) ?? 0;
+  return duplicateCount > 1 ? `duplicate:${key}` : `history:${job.historyKey || job.id}`;
 }
 
 function buildSourceEntries(groupJobs) {
@@ -1232,11 +1254,12 @@ function getGroupedJobs() {
   const duplicateCounts = new Map();
 
   state.jobs.forEach((job) => {
-    if (!job.duplicateHintKey) {
+    const key = getDuplicateKey(job);
+    if (!key) {
       return;
     }
 
-    duplicateCounts.set(job.duplicateHintKey, (duplicateCounts.get(job.duplicateHintKey) ?? 0) + 1);
+    duplicateCounts.set(key, (duplicateCounts.get(key) ?? 0) + 1);
   });
 
   const groupedJobs = new Map();
@@ -1655,7 +1678,7 @@ async function hydrateNotificationSettingsFromServer() {
       lastTestedAt: payload.subscription.lastTestedAt ?? account.notificationSettings.lastTestedAt ?? null,
       syncMode: "server",
       syncedAt: payload.subscription.updatedAt ?? new Date().toISOString(),
-      statusMessage: `Prenumerationen ar kopplad till ${payload.subscription.email}.`,
+      statusMessage: `Prenumerationen är kopplad till ${payload.subscription.email}.`,
     });
     persistState();
     renderAccountPanel();
@@ -1691,7 +1714,7 @@ async function syncNotificationSettings({ sendWelcome = true } = {}) {
 
   try {
     if (!hasBackendApi()) {
-      throw new Error("GitHub Pages ar statisk");
+      throw new Error("GitHub Pages är statisk");
     }
 
     const response = await fetch("./api/subscriptions", {
@@ -1722,7 +1745,7 @@ async function syncNotificationSettings({ sendWelcome = true } = {}) {
       syncedAt: payload.subscription?.updatedAt ?? new Date().toISOString(),
       statusMessage:
         payload.message ??
-        `E-postnotiser ar synkade for ${notificationEmail}. Avslutslank skickas med i varje mail.`,
+        `E-postnotiser är synkade för ${notificationEmail}. Avslutslänk skickas med i varje mail.`,
     });
   } catch {
     account.notificationSettings = normalizeNotificationSettings({
@@ -1731,8 +1754,8 @@ async function syncNotificationSettings({ sendWelcome = true } = {}) {
       syncMode: "local",
       syncedAt: null,
       statusMessage: account.notificationSettings.enabled
-        ? "Installningen ar sparad pa kontot har i webblasaren. For riktiga utskick behovs server/API eftersom GitHub Pages ar statisk."
-        : "Prenumerationen ar sparad lokalt, men inga mail skickas just nu.",
+        ? "Inställningen är sparad på kontot här i webbläsaren. For riktiga utskick behövs server/API eftersom GitHub Pages är statisk."
+        : "Prenumerationen är sparad lokalt, men inga mail skickas just nu.",
     });
   }
 
@@ -1773,7 +1796,7 @@ async function sendNotificationTestEmail() {
 
   try {
     if (!hasBackendApi()) {
-      throw new Error("GitHub Pages ar statisk");
+      throw new Error("GitHub Pages är statisk");
     }
 
     const response = await fetch("./api/subscriptions/test", {
@@ -1809,7 +1832,7 @@ async function sendNotificationTestEmail() {
       ...notificationSettings,
       email: notificationEmail,
       statusMessage:
-        "Testmail kraver lokal server eller annan backend med e-postkonfiguration. Pa GitHub Pages sparas valet bara lokalt.",
+        "Testmejl kräver lokal server eller annan backend med e-postkonfiguration. Pa GitHub Pages sparas valet bara lokalt.",
     });
   }
 
@@ -1828,7 +1851,7 @@ async function disconnectNotificationEmail() {
 
   try {
     if (!hasBackendApi()) {
-      throw new Error("GitHub Pages ar statisk");
+      throw new Error("GitHub Pages är statisk");
     }
 
     if (notificationEmail || state.activeAccountId) {
@@ -1854,7 +1877,7 @@ async function disconnectNotificationEmail() {
     enabled: false,
     confirmedAt: null,
     syncedAt: null,
-    statusMessage: "E-postadressen ar bortkopplad fran prenumerationen for den har profilen.",
+    statusMessage: "E-postadressen är bortkopplad från prenumerationen för den här profilen.",
   });
   persistState();
   renderAccountPanel();
@@ -1870,7 +1893,7 @@ function ensureNotificationControls() {
   const notificationLead = notificationShell.querySelector(".notification-head p");
   if (notificationLead) {
     notificationLead.textContent =
-      "Koppla en e-postadress till den inloggade profilen, aven om det ar ett VIP-profilnamn.";
+      "Koppla en e-postadress till den inloggade profilen, även om det är ett VIP-profilnamn.";
   }
 
   const legacyFrequencyField = notificationGrid
@@ -1878,7 +1901,7 @@ function ensureNotificationControls() {
     ?.closest(".notification-field");
   if (legacyFrequencyField) {
     legacyFrequencyField.innerHTML = `
-      <label for="notificationIntervalValue">Paminna mig var</label>
+      <label for="notificationIntervalValue">Påminn mig var</label>
       <div class="notification-interval-row">
         <input id="notificationIntervalValue" type="number" min="1" max="720" step="1" value="6" />
         <select id="notificationIntervalUnit">
@@ -1893,7 +1916,7 @@ function ensureNotificationControls() {
     const emailField = document.createElement("div");
     emailField.className = "notification-field notification-field-wide";
     emailField.innerHTML = `
-      <label for="notificationEmailInput">Subscribe-mail</label>
+      <label for="notificationEmailInput">E-post för prenumeration</label>
       <input
         id="notificationEmailInput"
         type="email"
@@ -1910,8 +1933,8 @@ function ensureNotificationControls() {
     actionField.innerHTML = `
       <span class="account-label">Prenumeration</span>
       <div class="notification-action-row">
-        <button class="primary-button" id="notificationSaveButton" type="button">Spara subscribe</button>
-        <button class="ghost-button" id="notificationTestButton" type="button">Trial button</button>
+        <button class="primary-button" id="notificationSaveButton" type="button">Spara prenumeration</button>
+        <button class="ghost-button" id="notificationTestButton" type="button">Skicka testmejl</button>
         <button class="ghost-button" id="notificationDisconnectButton" type="button">Koppla bort mail</button>
       </div>
     `;
@@ -1988,11 +2011,11 @@ function applyPanelCopyTweaks() {
 
   if (accountPanelDescription) {
     accountPanelDescription.textContent =
-      "Logga in med e-post eller profilnamn. Sparade statusar och bokmarken halls isar per konto.";
+      "Logga in med din e-postadress. Sparade statusar och bokmärken hålls isär per konto, i den här webbläsaren.";
   }
 
   if (accountLabel) {
-    accountLabel.textContent = "E-post eller profilnamn";
+    accountLabel.textContent = "E-postadress";
   }
 
   if (elements.accountInput) {
@@ -2001,12 +2024,12 @@ function applyPanelCopyTweaks() {
 
   if (templatePanelDescription) {
     templatePanelDescription.textContent =
-      "Valj ett eller flera omraden. Om inget ar valt visas hela flodet.";
+      "Välj ett eller flera områden. Om inget är valt visas hela flödet.";
   }
 
   if (categoryPanelDescription) {
     categoryPanelDescription.textContent =
-      "Valj en eller flera lakarroller. Om inget ar valt visas alla.";
+      "Välj en eller flera läkarroller. Om inget är valt visas alla.";
   }
 }
 
@@ -2026,9 +2049,9 @@ function renderAccountPanel() {
   if (elements.accountHint) {
     elements.accountHint.textContent = isSignedIn()
       ? looksLikeEmail(state.activeAccountName)
-        ? "Dina bokmarken, knappstatusar och notifieringsval sparas nu under det har kontot."
-        : "Profilen ar aktiv utan losenord. Bokmarken och knappstatusar autosparas separat for den har profilen."
-      : "Skapa konto eller logga in med e-post eller profilnamn for att spara Bokmarken, Sokt, Intervju, Avbojt och Ej intressant.";
+        ? "Dina bokmärken, knappstatusar och notifieringsval sparas nu under det här kontot."
+        : "Profilen är aktiv utan lösenord. Bokmärken och knappstatusar autosparas separat för den här profilen."
+      : "Skapa konto eller logga in med din e-postadress för att spara Bokmärken, Sökt, Intervju, Avböjt och Ej intressant.";
   }
 
   if (elements.signoutButton) {
@@ -2110,15 +2133,15 @@ function renderAccountPanel() {
 
   if (elements.notificationHint) {
     if (!isSignedIn()) {
-      elements.notificationHint.textContent = "Logga in med e-post eller profilnamn for att spara prenumerationsval. Mailutskick kraver en kopplad e-postadress.";
+      elements.notificationHint.textContent = "Logga in med din e-postadress för att spara prenumerationsval. Mailutskick kräver en kopplad e-postadress.";
     } else if (!looksLikeEmail(notificationEmail)) {
-      elements.notificationHint.textContent = "Koppla en e-postadress till den har profilen och klicka sedan pa Spara subscribe for att aktivera riktiga mailnotiser.";
+      elements.notificationHint.textContent = "Koppla en e-postadress till den här profilen och klicka sedan på Spara prenumeration för att aktivera riktiga mailnotiser.";
     } else if (notificationSettings.statusMessage) {
       elements.notificationHint.textContent = notificationSettings.statusMessage;
     } else if (notificationSettings.enabled) {
-      elements.notificationHint.textContent = `Mail ar aktiverade var ${describeNotificationInterval(notificationSettings)} for ${notificationEmail}.`;
+      elements.notificationHint.textContent = `Mail är aktiverade var ${describeNotificationInterval(notificationSettings)} för ${notificationEmail}.`;
     } else {
-      elements.notificationHint.textContent = "Välj filter, koppla mail och klicka pa Spara subscribe for att fa notiser om nya matchande jobb.";
+      elements.notificationHint.textContent = "Välj filter, koppla mail och klicka på Spara prenumeration för att få notiser om nya matchande jobb.";
     }
   }
 
@@ -2263,25 +2286,25 @@ function buildFallbackCommuteResults(origin, destination) {
       id: "driving",
       label: "Bil",
       pill: "Bil",
-      note: "Google Maps oppnas med biltrafik och aktuell vardagstrafik for den valda tiden.",
+      note: "Google Maps öppnas med biltrafik och aktuell vardagstrafik för den valda tiden.",
     },
     {
       id: "bus",
       label: "Buss",
       pill: "Kollektivt",
-      note: "Google Maps oppnas i kollektivtrafiklage. Buss och ovriga byten raknas dar.",
+      note: "Google Maps öppnas i kollektivtrafikläge. Buss och övriga byten räknas dar.",
     },
     {
       id: "rail",
-      label: "Tag",
+      label: "Tåg",
       pill: "Kollektivt",
-      note: "Google Maps oppnas i kollektivtrafiklage. Tag och ovriga byten raknas dar.",
+      note: "Google Maps öppnas i kollektivtrafikläge. Tåg och övriga byten räknas dar.",
     },
     {
       id: "bicycling",
       label: "Cykel",
       pill: "Cykel",
-      note: "Google Maps oppnas i cykellage sa att du snabbt kan jamfora med andra alternativ.",
+      note: "Google Maps öppnas i cykelläge så att du snabbt kan jämföra med andra alternativ.",
     },
   ];
 
@@ -2290,7 +2313,7 @@ function buildFallbackCommuteResults(origin, destination) {
     label: definition.label,
     pill: definition.pill,
     durationText: "Beraknas i Google Maps",
-    distanceText: "Oppna lank for exakt restid",
+    distanceText: "Öppna länk för exakt restid",
     note: definition.note,
     link: buildGoogleMapsLink({
       origin,
@@ -2340,7 +2363,7 @@ function renderCommutePanel() {
   if (elements.commuteSelectedJob) {
     elements.commuteSelectedJob.textContent = selectedJob
       ? `${selectedJob.title} · ${selectedJob.employer} · ${selectedJob.location}`
-      : 'Ingen annons vald annu. Tryck "Pendla hit" pa ett jobbkort for att fylla i destinationen automatiskt.';
+      : 'Ingen annons vald ännu. Tryck "Pendla hit" på ett jobbkort för att fylla i destinationen automatiskt.';
   }
 
   if (elements.commuteOriginInput) {
@@ -2358,7 +2381,7 @@ function renderCommutePanel() {
   if (elements.commuteStatus) {
     elements.commuteStatus.textContent =
       state.commuteStatusMessage ||
-      "Mandag klockan 08:00 ar forifyllt som standard for att spegla vardagstrafik.";
+      "Måndag klockan 08:00 är förifyllt som standard för att spegla vardagstrafik.";
   }
 
   if (elements.commuteResultGrid) {
@@ -2368,7 +2391,7 @@ function renderCommutePanel() {
       const empty = document.createElement("div");
       empty.className = "empty-state";
       empty.textContent =
-        "Valj en annons och rakna pendlingen for att fa en jamforelse mellan olika transportsatt.";
+        "Välj en annons och räkna pendlingen för att få en jämförelse mellan olika transportsätt.";
       elements.commuteResultGrid.append(empty);
       return;
     }
@@ -2382,7 +2405,7 @@ function renderCommutePanel() {
 function setSelectedCommuteJob(job, { scrollIntoView = false } = {}) {
   state.selectedCommuteJobId = job.id;
   state.commuteDestination = buildCommuteDestinationLabel(job);
-  state.commuteStatusMessage = `${job.title} vald for pendlingsjamforelse. Justera startadress och tid om du vill.`;
+  state.commuteStatusMessage = `${job.title} vald för pendlingsjämförelse. Justera startadress och tid om du vill.`;
   persistState();
   renderCommutePanel();
 
@@ -2400,7 +2423,7 @@ function createStatusButton(job, statusId, label) {
   button.disabled = !isSignedIn();
   button.title = isSignedIn()
     ? `${label} sparas i kontot ${state.activeAccountName}`
-    : "Logga in med ett kontonamn for att spara status.";
+    : "Logga in med ett kontonamn för att spara status.";
   button.addEventListener("click", () => {
     if (!isSignedIn()) {
       return;
@@ -2551,11 +2574,14 @@ function updateBoardHeading(filteredJobs) {
   const selectedTemplates = templates.filter((template) => state.activeTemplates.has(template.id));
   const templateLabel = selectedTemplates.length
     ? selectedTemplates.map((template) => template.label).join(" + ")
-    : "Alla omraden";
+    : "Alla områden";
 
   elements.boardTitle.textContent = `${currentPipeline.label} · ${templateLabel}`;
-  elements.boardSubTitle.textContent = `${filteredJobs.length} sammanslagna annonser efter filter. Sortering: ${currentSort.label.toLowerCase()}, med publiceringsdatum prioriterat nar det finns. Rollen bedoms fran annonsens titel och brodtext, och endast lakarjobb visas.`;
+  elements.boardSubTitle.textContent = `${filteredJobs.length} sammanslagna annonser efter filter. Sortering: ${currentSort.label.toLowerCase()}, med publiceringsdatum prioriterat när det finns. Rollen bedöms från annonsens titel och brödtext, och endast läkarjobb visas.`;
 }
+
+const JOB_PAGE_SIZE = 12;
+const visibleJobsPerCategory = new Map();
 
 function renderBoards() {
   const filteredJobs = getFilteredJobs();
@@ -2592,9 +2618,23 @@ function renderBoards() {
 
     const grid = document.createElement("div");
     grid.className = "job-grid";
-    jobs.forEach((job) => grid.append(createJobCard(job)));
+    const shown = Math.min(jobs.length, visibleJobsPerCategory.get(categoryName) ?? JOB_PAGE_SIZE);
+    jobs.slice(0, shown).forEach((job) => grid.append(createJobCard(job)));
 
     section.append(header, grid);
+
+    if (shown < jobs.length) {
+      const moreButton = document.createElement("button");
+      moreButton.type = "button";
+      moreButton.className = "ghost-button show-more-button";
+      moreButton.textContent = `Visa fler (${jobs.length - shown} kvar i ${categoryName})`;
+      moreButton.addEventListener("click", () => {
+        visibleJobsPerCategory.set(categoryName, shown + JOB_PAGE_SIZE);
+        renderBoards();
+      });
+      section.append(moreButton);
+    }
+
     elements.categoryBoards.append(section);
   });
 }
@@ -2622,13 +2662,13 @@ async function calculateCommute() {
 
   if (!state.commuteOrigin || !state.commuteDestination) {
     state.commuteResults = [];
-    state.commuteStatusMessage = "Fyll i både startadress och destination innan du raknar pendlingen.";
+    state.commuteStatusMessage = "Fyll i både startadress och destination innan du räknar pendlingen.";
     persistState();
     renderCommutePanel();
     return;
   }
 
-  state.commuteStatusMessage = "Raknar pendling och bygger Google Maps-lankar...";
+  state.commuteStatusMessage = "Räknar pendling och bygger Google Maps-lankar...";
   renderCommutePanel();
 
   try {
@@ -2657,11 +2697,11 @@ async function calculateCommute() {
     state.commuteResults = payload.results ?? [];
     state.commuteStatusMessage =
       payload.message ??
-      "Restider hamtade. Jamfor alternativen och oppna sedan den rutt som passar dig bast.";
+      "Restider hämtade. Jämför alternativen och öppna sedan den rutt som passar dig bäst.";
   } catch {
     state.commuteResults = buildFallbackCommuteResults(state.commuteOrigin, state.commuteDestination);
     state.commuteStatusMessage =
-      "Google Maps-lankar ar klara. Exakta restider kraver server med Google Maps-nyckel; annars beraknas de nar du oppnar lanken.";
+      "Google Maps-lankar är klara. Exakta restider kräver server med Google Maps-nyckel; annars beräknas de när du öppnar lanken.";
   }
 
   persistState();
@@ -2887,7 +2927,7 @@ function submitAccountFromInput({ create = false } = {}) {
   const accountMode = resolveAccountMode(candidate);
   if (!accountMode) {
     if (elements.accountHint) {
-      elements.accountHint.textContent = "Skriv en giltig e-postadress eller ett godkant profilnamn.";
+      elements.accountHint.textContent = "Skriv en giltig e-postadress (till exempel namn@mail.se). Andra namn fungerar inte, förutom de förvalda profilerna.";
     }
     return false;
   }
@@ -2903,8 +2943,8 @@ function submitAccountFromInput({ create = false } = {}) {
     }
     account.notificationSettings.statusMessage =
       accountMode === "email"
-        ? "Kontot ar skapat. Du kan nu spara jobbstatus och aktivera e-postnotiser for just den har adressen."
-        : "Profilen ar aktiv utan losenord. Bokmarken och statusknappar autosparas for den har profilen.";
+        ? "Kontot är skapat. Du kan nu spara jobbstatus och aktivera e-postnotiser för just den här adressen."
+        : "Profilen är aktiv utan lösenord. Bokmärken och statusknappar autosparas för den här profilen.";
   }
   persistState();
   render();
@@ -2937,7 +2977,7 @@ elements.notificationToggle?.addEventListener("change", (event) => {
   updateNotificationSetting((settings) => {
     settings.enabled = event.target.checked;
     if (event.target.checked && !getNotificationEmail(settings)) {
-      settings.statusMessage = "Lagg in en e-postadress och spara prenumerationen for att aktivera notiser.";
+      settings.statusMessage = "Lägg in en e-postadress och spara prenumerationen för att aktivera notiser.";
     }
   });
 });
@@ -2992,12 +3032,12 @@ elements.useLocationButton?.addEventListener("click", () => {
       if (elements.commuteOriginInput) {
         elements.commuteOriginInput.value = state.commuteOrigin;
       }
-      state.commuteStatusMessage = "Din nuvarande plats ar ifylld som koordinater. Du kan justera adressen manuellt om du vill.";
+      state.commuteStatusMessage = "Din nuvarande plats är ifylld som koordinater. Du kan justera adressen manuellt om du vill.";
       persistState();
       renderCommutePanel();
     },
     () => {
-      state.commuteStatusMessage = "Kunde inte hamta din plats. Skriv in adressen manuellt i stallet.";
+      state.commuteStatusMessage = "Kunde inte hämta din plats. Skriv in adressen manuellt i stället.";
       renderCommutePanel();
     },
     {

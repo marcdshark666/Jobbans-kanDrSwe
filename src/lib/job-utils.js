@@ -252,6 +252,23 @@ export function matchesStockholm(text = "") {
   return stockholmTerms.some((term) => normalized.includes(term));
 }
 
+// Nar annonsen har en kand ort far bara ort, titel och arbetsgivare avgora regionen.
+// Hela brodtexten gav falska traffar ("Karolinska" i en annons i Angelholm).
+export function resolveRegionMatches(job) {
+  const location = normalizeForCompare(job.location || "");
+  if (unknownLocations.has(location) || unknownLocations.has((job.location || "").trim().toLowerCase())) {
+    return { stockholmMatch: job.stockholmMatch, uppsalaMatch: job.uppsalaMatch };
+  }
+
+  const strict = [job.location, job.title, job.employer].filter(Boolean).join(" ");
+  return { stockholmMatch: matchesStockholm(strict), uppsalaMatch: matchesUppsala(strict) };
+}
+
+export function isForeignJob(job) {
+  const text = normalizeForCompare(`${job.title || ""} ${job.location || ""}`);
+  return /\b(norge|norway|overlege|danmark|denmark|oslo|finland)\b/.test(text);
+}
+
 export function matchesUppsala(text = "") {
   const normalized = normalizeForCompare(text);
   return uppsalaTerms.some((term) => normalized.includes(term));
@@ -506,6 +523,7 @@ export function isNoiseTitle(title = "") {
     "skapa job alert",
     "visa fler",
     "utvalda jobb",
+    "legitimerad",
     "bt programmet",
     "kompetensutveckling",
   ];

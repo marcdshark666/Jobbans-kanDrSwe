@@ -23,6 +23,8 @@ import {
   isNoiseTitle,
   matchesStockholm,
   matchesUppsala,
+  resolveRegionMatches,
+  isForeignJob,
   normalizeWhitespace,
   summarizeTitle,
 } from "./job-utils.js";
@@ -867,7 +869,10 @@ export async function aggregateJobs({ previousHistory = {} } = {}) {
     }
   }
 
-  const { jobs, history } = enrichJobs(dedupeWithinRefresh(collectedJobs), previousHistory);
+  const cleanedJobs = collectedJobs
+    .filter((job) => !isForeignJob(job) && !isNoiseTitle(job.title))
+    .map((job) => ({ ...job, ...resolveRegionMatches(job) }));
+  const { jobs, history } = enrichJobs(dedupeWithinRefresh(cleanedJobs), previousHistory);
 
   return {
     jobs,

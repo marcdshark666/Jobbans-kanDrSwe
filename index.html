@@ -6,7 +6,7 @@
     <title>Läkarjobb Radar</title>
     <meta
       name="description"
-      content="Elegant jobbradar för underläkare, BT-läkare, legitimerade läkare och specialister i Stockholm och hela Sverige."
+      content="Jobbradar för underläkare, BT-läkare, legitimerade läkare och specialister i Stockholm och hela Sverige."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -14,6 +14,7 @@
       href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap"
       rel="stylesheet"
     />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b222c'/%3E%3Cpath d='M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z' fill='%2335d7e8'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -22,8 +23,8 @@
     <div class="page-shell">
       <header class="hero">
         <div class="hero-copy">
-          <p class="eyebrow">Doctor Jobs Radar</p>
-          <h1>En samlad och snyggare bevakning av läkarjobb från GitHub.</h1>
+          <p class="eyebrow">Läkarjobb Radar</p>
+          <h1>Alla läkarjobb på ett ställe.</h1>
           <p class="lede">
             Underläkare, BT-läkare, legitimerad läkare och specialister separeras
             tydligt. Du kan spara jobb, markera Sökt, Intervju eller Avböjt och se
@@ -74,10 +75,10 @@
           <section class="panel">
             <div class="panel-head">
               <h2>Konto</h2>
-              <p>Logga in med e-post eller användarnamn. VIP-profilerna marcdshark och adawozniak fungerar utan lösenord.</p>
+              <p>Logga in med din e-postadress. Inget lösenord behövs.</p>
             </div>
             <div class="account-shell">
-              <label class="account-label" for="accountInput">E-post eller användarnamn</label>
+              <label class="account-label" for="accountInput">E-postadress</label>
               <div class="account-actions">
                 <input
                   id="accountInput"
@@ -90,17 +91,17 @@
                   Skapa konto
                 </button>
                 <button class="primary-button account-button" id="loginButton" type="button">
-                  Login
+                  Logga in
                 </button>
                 <button class="ghost-button account-button" id="signoutButton" type="button">
-                  Sign out
+                  Logga ut
                 </button>
               </div>
               <div class="account-status-row">
                 <strong id="accountBadge">Ej inloggad</strong>
                 <p id="accountHint">
-                  Fyll bara i e-post eller användarnamn. Inget losenord behovs. Varje konto far sin egen
-                  sparade vy i den har webblasaren, och VIP-profilerna fungerar direkt.
+                  Fyll bara i din e-postadress. Inget lösenord behövs. Varje konto får sin egen
+                  sparade vy i den här webbläsaren, och VIP-profilerna fungerar direkt.
                 </p>
               </div>
               <div class="account-presets" id="accountPresets"></div>
@@ -109,7 +110,7 @@
                 <div class="notification-head">
                   <div>
                     <strong>E-postnotiser</strong>
-                    <p>Valj vilka jobb som ska trigga mail till kontot nar nya annonser upptacks.</p>
+                    <p>Välj vilka jobb som ska trigga mail till kontot när nya annonser upptäcks.</p>
                   </div>
                   <label class="toggle-switch">
                     <input id="notificationToggle" type="checkbox" />
@@ -128,7 +129,7 @@
                   </div>
 
                   <div class="notification-field">
-                    <span class="account-label">Omrade</span>
+                    <span class="account-label">Område</span>
                     <div class="notification-tags" id="notificationTemplateFilters"></div>
                   </div>
 
@@ -139,7 +140,7 @@
                 </div>
 
                 <p class="notification-hint" id="notificationHint">
-                  Logga in med e-post for mailnotiser. Användarnamn fungerar fortfarande for lokala profiler utan lösenord.
+                  Logga in med e-post för mailnotiser. Användarnamn fungerar fortfarande för lokala profiler utan lösenord.
                 </p>
               </section>
             </div>
@@ -236,11 +237,11 @@
 
             <div class="generator-grid">
               <div class="generator-step">
-                <label for="generatorAdInput">1. Annons eller brodtext</label>
+                <label for="generatorAdInput">1. Annons eller brödtext</label>
                 <textarea
                   id="generatorAdInput"
                   rows="10"
-                  placeholder="Klistra in annonsrubrik och brodtext har..."
+                  placeholder="Klistra in annonsrubrik och brödtext här..."
                 ></textarea>
               </div>
               <div class="generator-step">
@@ -256,7 +257,7 @@
                 <textarea
                   id="generatorLetterOutput"
                   rows="14"
-                  placeholder="Har skapas ett personligt brev baserat pa annonsen och din profil..."
+                  placeholder="Här skapas ett personligt brev baserat på annonsen och din profil..."
                 ></textarea>
               </div>
             </div>
@@ -270,7 +271,7 @@
               </button>
             </div>
             <p class="generator-status" id="generatorStatus">
-              Flodet star redo. Klistra in en annons och din profil for att skapa ett utkast.
+              Flödet står redo. Klistra in en annons och din profil för att skapa ett utkast.
             </p>
           </section>
 
@@ -280,11 +281,11 @@
                 <p class="section-kicker">Pendling</p>
                 <h2>Google Maps och restid</h2>
               </div>
-              <p>Valj en annons med knappen "Pendla hit", ange startadress eller anvand din plats och jamfor bil, kollektivtrafik och cykel.</p>
+              <p>Välj en annons med knappen "Pendla hit", ange startadress eller använd din plats och jämför bil, kollektivtrafik och cykel.</p>
             </div>
 
             <div class="commute-selected-job" id="commuteSelectedJob">
-              Ingen annons vald annu. Tryck "Pendla hit" pa ett jobbkort for att fylla i destinationen automatiskt.
+              Ingen annons vald ännu. Tryck "Pendla hit" på ett jobbkort för att fylla i destinationen automatiskt.
             </div>
 
             <div class="commute-grid">
@@ -302,7 +303,7 @@
                 <input
                   id="commuteDestinationInput"
                   type="text"
-                  placeholder="Fylls i automatiskt nar du valjer en annons"
+                  placeholder="Fylls i automatiskt när du väljer en annons"
                 />
               </div>
 
@@ -317,12 +318,12 @@
                 Anvand min plats
               </button>
               <button class="primary-button" id="calculateCommuteButton" type="button">
-                Rakna pendling
+                Räkna pendling
               </button>
             </div>
 
             <p class="generator-status" id="commuteStatus">
-              Mandag klockan 08:00 ar forifyllt som standard for att spegla vardagstrafik.
+              Måndag klockan 08:00 är förifyllt som standard för att spegla vardagstrafik.
             </p>
 
             <div class="commute-result-grid" id="commuteResultGrid"></div>
@@ -359,7 +360,7 @@
             <strong class="job-published"></strong>
           </div>
           <div>
-            <span class="meta-label">Soker</span>
+            <span class="meta-label">Söker</span>
             <strong class="job-seeking-role"></strong>
           </div>
           <div>

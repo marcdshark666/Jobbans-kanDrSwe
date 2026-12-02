@@ -1296,3 +1296,48 @@ textarea {
     height: 48px;
   }
 }
+
+/* 2026-12-01: ingen sidledsscroll pa mobil eller dator, och en "Visa fler"-knapp */
+.workspace > *,
+.sidebar > *,
+.panel *,
+.job-grid > *,
+.job-card * {
+  min-width: 0;
+}
+
+.job-employer,
+.job-card h4,
+.job-card a {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1220px) {
+  .workspace,
+  .hero,
+  .control-bar,
+  .job-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .account-actions,
+  .notification-grid,
+  .notification-interval-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+  }
+}
+
+.show-more-button {
+  justify-self: center;
+  margin: 16px auto 0;
+  display: block;
+  min-height: 44px;
+}
