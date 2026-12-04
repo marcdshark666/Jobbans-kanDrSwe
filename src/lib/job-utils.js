@@ -264,6 +264,74 @@ export function resolveRegionMatches(job) {
   return { stockholmMatch: matchesStockholm(strict), uppsalaMatch: matchesUppsala(strict) };
 }
 
+// Sveriges 21 regioner (lan). Termerna ar normaliserade (utan diakriter) och
+// matchas mot ort, titel och arbetsgivare - aldrig mot hela brodtexten.
+export const swedishRegions = [
+  { id: "stockholm", label: "Stockholm", terms: stockholmTerms },
+  { id: "uppsala", label: "Uppsala", terms: uppsalaTerms },
+  { id: "sormland", label: "Södermanland", terms: ["sodermanland", "region sormland", "eskilstuna", "nykoping", "katrineholm", "mälarsjukhuset", "malarsjukhuset", "strangnas", "oxelosund", "gnesta", "trosa", "vingaker"] },
+  { id: "ostergotland", label: "Östergötland", terms: ["ostergotland", "linkoping", "norrkoping", "motala", "vadstena", "finspang", "mjolby", "valdemarsvik", "kinda", "soderkoping", "ydre", "boxholm", "atvidaberg", "universitetssjukhuset i linkoping"] },
+  { id: "jonkoping", label: "Jönköping", terms: ["jonkoping", "region jonkopings lan", "eksjo", "varnamo", "nassjo", "tranas", "vetlanda", "gislaved", "habo", "mullsjo", "savsjo", "varnamo", "ryhov"] },
+  { id: "kronoberg", label: "Kronoberg", terms: ["kronoberg", "vaxjo", "ljungby", "alvesta", "markaryd", "almhult", "tingsryd", "lessebo", "uppvidinge"] },
+  { id: "kalmar", label: "Kalmar", terms: ["kalmar", "oskarshamn", "vastervik", "nybro", "emmaboda", "monsteras", "hultsfred", "vimmerby", "torsas", "borgholm", "morbylanga"] },
+  { id: "gotland", label: "Gotland", terms: ["gotland", "visby", "region gotland"] },
+  { id: "blekinge", label: "Blekinge", terms: ["blekinge", "karlskrona", "karlshamn", "ronneby", "olofstrom", "solvesborg"] },
+  { id: "skane", label: "Skåne", terms: ["skane", "malmo", "lund", "helsingborg", "kristianstad", "landskrona", "angelholm", "hassleholm", "trelleborg", "ystad", "eslov", "simrishamn", "skanes universitetssjukhus", "klippan", "osby", "perstorp", "bastad", "hoor", "horby", "kavlinge", "svedala", "staffanstorp", "vellinge", "burlov", "sjobo", "tomelilla", "bromolla", "orkelljunga", "svalov", "hoganas", "bjuv"] },
+  { id: "halland", label: "Halland", terms: ["halland", "halmstad", "varberg", "kungsbacka", "falkenberg", "hylte", "laholm"] },
+  { id: "vastragotaland", label: "Västra Götaland", terms: ["vastra gotaland", "vgregion", "goteborg", "sahlgrenska", "molndal", "ostra sjukhuset", "boras", "skovde", "trollhattan", "uddevalla", "alingsas", "lidkoping", "falkoping", "kungalv", "mariestad", "skaraborg", "nal", "sodra alvsborg", "angered", "partille", "lerum", "harryda", "stenungsund", "lysekil", "stromstad", "vanersborg", "kungälv", "mölnlycke", "molnlycke", "tidaholm", "karlsborg", "tibro", "gotene", "lilla edet", "borås", "bollebygd", "herrljunga", "essunga", "grastorp", "gullspang", "gotene", "svenljunga", "tranemo", "ulricehamn", "orust", "tjorn", "sotenas", "munkedal", "tanum", "dals ed", "bengtsfors", "mellerud", "amal", "ockero"] },
+  { id: "varmland", label: "Värmland", terms: ["varmland", "karlstad", "arvika", "kristinehamn", "sunne", "filipstad", "hagfors", "saffle", "torsby", "forshaga", "grums", "arjang", "storfors"] },
+  { id: "orebro", label: "Örebro", terms: ["orebro", "karlskoga", "lindesberg", "kumla", "hallsberg", "askersund", "nora", "laxa", "degerfors", "lekeberg", "hallefors", "ljusnarsberg"] },
+  { id: "vastmanland", label: "Västmanland", terms: ["vastmanland", "vasteras", "koping", "arboga", "sala", "fagersta", "hallstahammar", "surahammar", "norberg", "skinnskatteberg", "kungsor"] },
+  { id: "dalarna", label: "Dalarna", terms: ["dalarna", "falun", "borlange", "mora", "ludvika", "avesta", "hedemora", "leksand", "rattvik", "sater", "malung", "smedjebacken", "orsa", "alvdalen", "gagnef", "vansbro", "sater"] },
+  { id: "gavleborg", label: "Gävleborg", terms: ["gavleborg", "gavle", "sandviken", "hudiksvall", "bollnas", "ljusdal", "soderhamn", "ockelbo", "edsbyn", "ovanaker", "nordanstig", "hofors"] },
+  { id: "vasternorrland", label: "Västernorrland", terms: ["vasternorrland", "sundsvall", "harnosand", "ornskoldsvik", "kramfors", "solleftea", "timra", "sollefteå", "ragunda"] },
+  { id: "jamtland", label: "Jämtland Härjedalen", terms: ["jamtland", "harjedalen", "ostersund", "stromsund", "krokom", "bracke", "are kommun", "sveg"] },
+  { id: "vasterbotten", label: "Västerbotten", terms: ["vasterbotten", "umea", "skelleftea", "lycksele", "vindeln", "norsjo", "vannas", "dorotea", "storuman", "sorsele", "vilhelmina", "nordmaling", "robertsfors", "bjurholm", "malå", "asele"] },
+  { id: "norrbotten", label: "Norrbotten", terms: ["norrbotten", "lulea", "pitea", "kiruna", "gallivare", "boden", "kalix", "haparanda", "arvidsjaur", "arjeplog", "overkalix", "overtornea", "pajala", "jokkmokk", "alvsbyn", "sunderbyn"] },
+];
+
+const regionTermIndex = swedishRegions.map((region) => ({
+  id: region.id,
+  label: region.label,
+  terms: region.terms.map((term) => normalizeForCompare(term)).filter(Boolean),
+}));
+
+function termMatches(text, term) {
+  // Heltalsmatchning pa ordgrans sa att korta ortnamn (ale, are, mark) inte traffar inuti andra ord.
+  return ` ${text} `.includes(` ${term} `) || (term.length >= 6 && text.includes(term));
+}
+
+export function detectRegion(job) {
+  // Explicit region (t.ex. fran Arbetsformedlingens workplace_address.region eller regionens egen Varbi) vinner.
+  const explicit = normalizeForCompare(job.regionHint || "");
+  if (explicit) {
+    for (const region of regionTermIndex) {
+      if (region.terms.some((term) => termMatches(explicit, term))) {
+        return region.label;
+      }
+    }
+  }
+
+  const strict = normalizeForCompare([job.location, job.employer, job.title].filter(Boolean).join(" "));
+  if (!strict) {
+    return fallbackRegionLabel(job);
+  }
+
+  // Specifika (langre) termer fore generiska: Stockholm/Uppsala sist eftersom deras listor ar breda.
+  const order = [...regionTermIndex.slice(2), regionTermIndex[0], regionTermIndex[1]];
+  for (const region of order) {
+    if (region.terms.some((term) => termMatches(strict, term))) {
+      return region.label;
+    }
+  }
+  return fallbackRegionLabel(job);
+}
+
+// Kallans egen region (t.ex. vgregion.varbi.com) anvands bara nar annonsen saknar tydlig ort.
+function fallbackRegionLabel(job) {
+  return job.sourceRegion || null;
+}
+
 export function isForeignJob(job) {
   const text = normalizeForCompare(`${job.title || ""} ${job.location || ""}`);
   return /\b(norge|norway|overlege|danmark|denmark|oslo|finland)\b/.test(text);

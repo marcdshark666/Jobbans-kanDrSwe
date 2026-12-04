@@ -24,6 +24,7 @@ import {
   matchesStockholm,
   matchesUppsala,
   resolveRegionMatches,
+  detectRegion,
   isForeignJob,
   normalizeWhitespace,
   summarizeTitle,
@@ -32,6 +33,18 @@ import {
 export const refreshIntervalMs = 6 * 60 * 60 * 1000;
 
 const requestTimeoutMs = 25000;
+
+// Regioner med publik Varbi-lista (verifierade med curl 2026-12-04). Hela listan ligger pa en sida;
+// lakarannonserna filtreras fram av samma klassificering som for ovriga kallor.
+const regionalVarbiSources = [
+  { slug: "vastragotaland", host: "vgregion", label: "Västra Götaland" },
+  { slug: "ostergotland", host: "regionostergotland", label: "Östergötland" },
+  { slug: "halland", host: "regionhalland", label: "Halland" },
+  { slug: "varmland", host: "regionvarmland", label: "Värmland" },
+  { slug: "norrbotten", host: "norrbotten", label: "Norrbotten" },
+  { slug: "kalmar", host: "regionkalmar", label: "Kalmar" },
+  { slug: "gotland", host: "regiongotland", label: "Gotland" },
+];
 
 const sources = [
   {
@@ -126,6 +139,13 @@ const sources = [
     url: "https://regionstockholm.varbi.com/se/",
     allowHref: ["jobID:"],
   },
+  ...regionalVarbiSources.map((entry) => ({
+    id: `varbi-${entry.slug}`,
+    name: `Varbi ${entry.label}`,
+    url: `https://${entry.host}.varbi.com/se/`,
+    allowHref: ["jobID:"],
+    region: entry.label,
+  })),
   {
     id: "linkedin",
     name: "LinkedIn",
@@ -179,7 +199,21 @@ async function fetchHtml(source) {
 
 const arbetsformedlingenApiUrl = "https://jobsearch.api.jobtechdev.se/search";
 const arbetsformedlingenPageSize = 100;
-const arbetsformedlingenPages = 2;
+// JobTech tillater max offset 2000 med limit 100. Varje fraga hamtar upp till 2000 annonser.
+const arbetsformedlingenPages = 20;
+// Fritext "lakare" plus yrkesgrupperna 2211 (lakare utan specialistinriktning) och 2212 (specialistlakare)
+// samt specialitetsord, sa att annonser utan ordet "lakare" i rubriken ocksa kommer med.
+const arbetsformedlingenQueries = [
+  "q=l%C3%A4kare",
+  "occupation-group=2211",
+  "occupation-group=2212",
+  "q=distriktsl%C3%A4kare",
+  "q=ST-l%C3%A4kare",
+  "q=specialist%20l%C3%A4kare",
+  "q=%C3%B6verl%C3%A4kare",
+  "q=underl%C3%A4kare",
+  "q=BT-l%C3%A4kare",
+];
 
 async function fetchJson(url) {
   const controller = new AbortController();
@@ -254,12 +288,22 @@ async function collectArbetsformedlingen(source) {
   const candidates = [];
   const seenLinks = new Set();
 
+  for (const query of arbetsformedlingenQueries) {
   for (let page = 0; page < arbetsformedlingenPages; page += 1) {
-    const url = `${arbetsformedlingenApiUrl}?q=l%C3%A4kare&limit=${arbetsformedlingenPageSize}&offset=${
+    const url = `${arbetsformedlingenApiUrl}?${query}&limit=${arbetsformedlingenPageSize}&offset=${
       page * arbetsformedlingenPageSize
     }&sort=pubdate-desc`;
 
-    const payload = await fetchJson(url);
+    let payload;
+    try {
+      payload = await fetchJson(url);
+    } catch (error) {
+      // En trasig deldfraga ska inte tappa det som redan hamtats; forsta fragan maste dock lyckas.
+      if (!candidates.length) {
+        throw error;
+      }
+      break;
+    }
     const hits = Array.isArray(payload?.hits) ? payload.hits : [];
 
     if (!hits.length) {
@@ -325,12 +369,14 @@ async function collectArbetsformedlingen(source) {
         rawContext: combined,
         detailSnippet: description.slice(0, 320),
         contacts: extractContactEntries(combined, employer || source.name),
+        regionHint: normalizeWhitespace(address.region || ""),
       });
     }
 
     if (hits.length < arbetsformedlingenPageSize) {
       break;
     }
+  }
   }
 
   return candidates;
@@ -825,6 +871,13 @@ function buildStats(jobs, sourceSummaries) {
     stockholmJobs: jobs.filter((job) => job.stockholmMatch).length,
     uppsalaJobs: jobs.filter((job) => job.uppsalaMatch).length,
     sverigeJobs: jobs.filter((job) => !job.stockholmMatch).length,
+    regionCount: new Set(jobs.map((job) => job.region).filter(Boolean)).size,
+    regionCounts: jobs.reduce((acc, job) => {
+      if (job.region) {
+        acc[job.region] = (acc[job.region] ?? 0) + 1;
+      }
+      return acc;
+    }, {}),
     duplicateJobs: jobs.filter((job) => job.isDuplicate).length,
     sourceCount: sourceSummaries.filter((source) => source.status === "ok").length,
   };
@@ -846,7 +899,9 @@ export async function aggregateJobs({ previousHistory = {} } = {}) {
             await mapWithConcurrency(sourceJobs, detailConcurrency, (job) => enrichJobFromDetail(job, source))
           ).filter(Boolean);
 
-      collectedJobs.push(...enrichedSourceJobs);
+      collectedJobs.push(
+        ...enrichedSourceJobs.map((job) => (source.region ? { ...job, sourceRegion: source.region } : job))
+      );
       sourceSummaries.push({
         id: source.id,
         name: source.name,
@@ -871,7 +926,11 @@ export async function aggregateJobs({ previousHistory = {} } = {}) {
 
   const cleanedJobs = collectedJobs
     .filter((job) => !isForeignJob(job) && !isNoiseTitle(job.title))
-    .map((job) => ({ ...job, ...resolveRegionMatches(job) }));
+    .map((job) => {
+      const matches = resolveRegionMatches(job);
+      const region = detectRegion(job) || (matches.stockholmMatch ? "Stockholm" : matches.uppsalaMatch ? "Uppsala" : null);
+      return { ...job, ...matches, region: region || job.region || null };
+    });
   const { jobs, history } = enrichJobs(dedupeWithinRefresh(cleanedJobs), previousHistory);
 
   return {

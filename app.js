@@ -34,6 +34,120 @@ const templates = [
     description: "Visar jobb i Uppsala, Enköping, Knivsta och övriga delar av Uppsala län.",
   },
   {
+    id: "region:Södermanland",
+    label: "Södermanland",
+    description: "Visar läkarjobb i Södermanland.",
+    region: "Södermanland",
+  },
+  {
+    id: "region:Östergötland",
+    label: "Östergötland",
+    description: "Visar läkarjobb i Östergötland.",
+    region: "Östergötland",
+  },
+  {
+    id: "region:Jönköping",
+    label: "Jönköping",
+    description: "Visar läkarjobb i Jönköping.",
+    region: "Jönköping",
+  },
+  {
+    id: "region:Kronoberg",
+    label: "Kronoberg",
+    description: "Visar läkarjobb i Kronoberg.",
+    region: "Kronoberg",
+  },
+  {
+    id: "region:Kalmar",
+    label: "Kalmar",
+    description: "Visar läkarjobb i Kalmar.",
+    region: "Kalmar",
+  },
+  {
+    id: "region:Gotland",
+    label: "Gotland",
+    description: "Visar läkarjobb i Gotland.",
+    region: "Gotland",
+  },
+  {
+    id: "region:Blekinge",
+    label: "Blekinge",
+    description: "Visar läkarjobb i Blekinge.",
+    region: "Blekinge",
+  },
+  {
+    id: "region:Skåne",
+    label: "Skåne",
+    description: "Visar läkarjobb i Skåne.",
+    region: "Skåne",
+  },
+  {
+    id: "region:Halland",
+    label: "Halland",
+    description: "Visar läkarjobb i Halland.",
+    region: "Halland",
+  },
+  {
+    id: "region:Västra Götaland",
+    label: "Västra Götaland",
+    description: "Visar läkarjobb i Västra Götaland.",
+    region: "Västra Götaland",
+  },
+  {
+    id: "region:Värmland",
+    label: "Värmland",
+    description: "Visar läkarjobb i Värmland.",
+    region: "Värmland",
+  },
+  {
+    id: "region:Örebro",
+    label: "Örebro",
+    description: "Visar läkarjobb i Örebro.",
+    region: "Örebro",
+  },
+  {
+    id: "region:Västmanland",
+    label: "Västmanland",
+    description: "Visar läkarjobb i Västmanland.",
+    region: "Västmanland",
+  },
+  {
+    id: "region:Dalarna",
+    label: "Dalarna",
+    description: "Visar läkarjobb i Dalarna.",
+    region: "Dalarna",
+  },
+  {
+    id: "region:Gävleborg",
+    label: "Gävleborg",
+    description: "Visar läkarjobb i Gävleborg.",
+    region: "Gävleborg",
+  },
+  {
+    id: "region:Västernorrland",
+    label: "Västernorrland",
+    description: "Visar läkarjobb i Västernorrland.",
+    region: "Västernorrland",
+  },
+  {
+    id: "region:Jämtland Härjedalen",
+    label: "Jämtland Härjedalen",
+    description: "Visar läkarjobb i Jämtland Härjedalen.",
+    region: "Jämtland Härjedalen",
+  },
+  {
+    id: "region:Västerbotten",
+    label: "Västerbotten",
+    description: "Visar läkarjobb i Västerbotten.",
+    region: "Västerbotten",
+  },
+  {
+    id: "region:Norrbotten",
+    label: "Norrbotten",
+    description: "Visar läkarjobb i Norrbotten.",
+    region: "Norrbotten",
+  },
+  {
     id: "hela-sverige",
     label: "Hela Sverige",
     description: "Visar alla relevanta läkarjobb i hela Sverige.",
@@ -1218,6 +1332,7 @@ function buildMergedJob(groupKey, groupJobs) {
     startInfo,
     stockholmMatch: groupJobs.some((job) => job.stockholmMatch),
     uppsalaMatch: groupJobs.some((job) => job.uppsalaMatch),
+    region: groupJobs.find((job) => job.region)?.region ?? null,
     sourceEntries,
     sourceIds,
     sourceNames,
@@ -1304,7 +1419,10 @@ function matchesTemplate(job) {
 
   return (
     (state.activeTemplates.has("stockholm") && job.stockholmMatch) ||
-    (state.activeTemplates.has("uppsala") && job.uppsalaMatch)
+    (state.activeTemplates.has("uppsala") && job.uppsalaMatch) ||
+    templates.some(
+      (template) => template.region && state.activeTemplates.has(template.id) && job.region === template.region
+    )
   );
 }
 
@@ -2183,6 +2301,7 @@ function renderSummary() {
     ["Stockholm", groupedJobs.filter((job) => job.stockholmMatch).length],
     ["Uppsala", groupedJobs.filter((job) => job.uppsalaMatch).length],
     ["Övriga Sverige", groupedJobs.filter((job) => !job.stockholmMatch && !job.uppsalaMatch).length],
+    ["Regioner med jobb", new Set(groupedJobs.map((job) => job.region).filter(Boolean)).size],
     ["Sammanslagna dubletter", groupedJobs.filter((job) => job.isDuplicate).length],
     ["Bokmärken", statusCounts.bookmarks],
     ["Sökt", statusCounts.applied],

@@ -144,7 +144,7 @@ function normalizeIntervalSettings(settings = {}) {
 function createNotificationSettings(settings = {}) {
   const interval = normalizeIntervalSettings(settings);
   const templates = Array.isArray(settings.templates)
-    ? settings.templates.slice(0, 8)
+    ? settings.templates.slice(0, 25)
     : [];
   const categories = Array.isArray(settings.categories)
     ? settings.categories.slice(0, 12)
@@ -564,6 +564,10 @@ function matchesTemplatePreference(job, templates = []) {
   }
 
   if (templates.includes("uppsala") && job.uppsalaMatch) {
+    return true;
+  }
+
+  if (job.region && templates.includes(`region:${job.region}`)) {
     return true;
   }
 
