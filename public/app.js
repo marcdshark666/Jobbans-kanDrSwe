@@ -1,5 +1,4 @@
 ﻿import { SPECIALTY_LABELS, UNKNOWN_SPECIALTY, classifySpecialties } from "./specialties.js";
-import { initRepetitionStudio } from "./repetition.js";
 
 const dataUrl = "./data/jobs-cache.json";
 
@@ -263,12 +262,6 @@ const elements = {
   heroSourceCount: document.querySelector("#heroSourceCount"),
   heroNextRefresh: document.querySelector("#heroNextRefresh"),
   jobCardTemplate: document.querySelector("#jobCardTemplate"),
-  generatorAdInput: document.querySelector("#generatorAdInput"),
-  generatorProfileInput: document.querySelector("#generatorProfileInput"),
-  generatorLetterOutput: document.querySelector("#generatorLetterOutput"),
-  generateLetterButton: document.querySelector("#generateLetterButton"),
-  copyLetterButton: document.querySelector("#copyLetterButton"),
-  generatorStatus: document.querySelector("#generatorStatus"),
   commuteSelectedJob: document.querySelector("#commuteSelectedJob"),
   commuteOriginInput: document.querySelector("#commuteOriginInput"),
   commuteDestinationInput: document.querySelector("#commuteDestinationInput"),
@@ -3296,105 +3289,6 @@ async function readLivePayload({ manual = false } = {}) {
   return payload;
 }
 
-function splitIntoSentences(value = "") {
-  return String(value)
-    .split(/(?<=[.!?])\s+|\n+/)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-}
-
-function extractFirstMeaningfulLine(value = "") {
-  return String(value)
-    .split(/\n+/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 12) || "Annonsen";
-}
-
-function inferGeneratorRole(adText = "") {
-  const normalized = normalizeLookup(adText);
-
-  if (/specialist|overlakare|allmanspecialist|specialist i|specialist inom/.test(normalized)) {
-    return "specialistläkare";
-  }
-
-  if (/bt lakare|bastjanstgoring|bastjanstgoringslakare/.test(normalized)) {
-    return "BT-läkare";
-  }
-
-  if (/underlakare|lakarkandidat|at lakare/.test(normalized)) {
-    return "underläkare";
-  }
-
-  if (/legitimerad lakare|leg lakare|distriktslakare/.test(normalized)) {
-    return "legitimerad läkare";
-  }
-
-  return "läkare";
-}
-
-function inferOrganization(adText = "") {
-  const firstLine = extractFirstMeaningfulLine(adText);
-  const inlineMatch = firstLine.match(/(?:hos|på|till)\s+([A-ZÅÄÖa-zåäö0-9&.\- ]{3,70})/);
-  if (inlineMatch) {
-    return inlineMatch[1].trim();
-  }
-
-  const orgMatch = adText.match(
-    /\b(?:Capio|Meliva|Kry|Praktikertjänst|Region Stockholm|Södersjukhuset|Karolinska|SLSO|Danderyds Sjukhus|Internetmedicin)\b/i
-  );
-
-  return orgMatch ? orgMatch[0] : "er verksamhet";
-}
-
-function inferProfileHighlights(profileText = "") {
-  const lines = String(profileText)
-    .split(/\n+/)
-    .map((line) => line.replace(/^[-*•]\s*/, "").trim())
-    .filter((line) => line.length > 8);
-
-  return lines.slice(0, 4);
-}
-
-function generateLetterFromInputs(adText, profileText) {
-  const trimmedAd = adText.trim();
-  const trimmedProfile = profileText.trim();
-
-  if (!trimmedAd || !trimmedProfile) {
-    return {
-      letter: "",
-      status: "Fyll i både annonsens brödtext och ditt CV eller LinkedIn-underlag först.",
-    };
-  }
-
-  const adTitle = extractFirstMeaningfulLine(trimmedAd);
-  const organization = inferOrganization(trimmedAd);
-  const role = inferGeneratorRole(trimmedAd);
-  const adSignals = splitIntoSentences(trimmedAd).slice(0, 3);
-  const profileHighlights = inferProfileHighlights(trimmedProfile);
-
-  const opening =
-    `Hej,\n\nJag vill gärna anmäla mitt intresse för tjänsten "${adTitle}" hos ${organization}. ` +
-    `Utifrån annonsen bedömer jag att ni söker en ${role} med god klinisk förmåga, samarbetsförmåga och ett tydligt patientfokus.`;
-
-  const adParagraph = adSignals.length
-    ? `\n\nDet som särskilt tilltalar mig i annonsen är ${adSignals.join(" ").trim()}`
-    : "";
-
-  const profileParagraph = profileHighlights.length
-    ? `\n\nI min profil vill jag särskilt lyfta fram ${profileHighlights
-        .map((line, index) => (index === 0 ? line.charAt(0).toLowerCase() + line.slice(1) : line))
-        .join(", ")}. Jag trivs i miljöer där ansvar, tempo och gott samarbete behöver kombineras med ett lugnt och professionellt bemötande.`
-    : "\n\nJag bidrar med en stabil medicinsk grund, hög arbetskapacitet och ett starkt engagemang för patientsäkerhet, bemötande och teamarbete.";
-
-  const closing =
-    "\n\nJag skulle uppskatta möjligheten att berätta mer om hur jag kan bidra till verksamheten och utvecklas vidare tillsammans med er. Tack för att ni tar er tid att läsa min ansökan.\n\nVänliga hälsningar";
-
-  return {
-    letter: `${opening}${adParagraph}${profileParagraph}${closing}`.trim(),
-    status: `Brevutkast skapat för ${role} hos ${organization}. Justera gärna tonen och detaljerna innan du skickar.`,
-  };
-}
-
 // Panelerna i sidokolumnen kan fällas ihop. På mobil är de ihopfällda från början, annars
 // måste man scrolla förbi ~6000 px filter innan första jobbet syns. Valet sparas per panel.
 const panelStorageKey = "doctor-jobs-radar-panels-v1";
@@ -3660,43 +3554,6 @@ elements.notificationToggle?.addEventListener("change", (event) => {
   });
 });
 
-elements.generateLetterButton?.addEventListener("click", () => {
-  const result = generateLetterFromInputs(
-    elements.generatorAdInput?.value ?? "",
-    elements.generatorProfileInput?.value ?? ""
-  );
-
-  if (elements.generatorLetterOutput) {
-    elements.generatorLetterOutput.value = result.letter;
-  }
-
-  if (elements.generatorStatus) {
-    elements.generatorStatus.textContent = result.status;
-  }
-});
-
-elements.copyLetterButton?.addEventListener("click", async () => {
-  const letter = elements.generatorLetterOutput?.value ?? "";
-  if (!letter.trim()) {
-    if (elements.generatorStatus) {
-      elements.generatorStatus.textContent = "Skapa ett brevutkast först, sedan kan du kopiera det.";
-    }
-    return;
-  }
-
-  try {
-    await navigator.clipboard.writeText(letter);
-    if (elements.generatorStatus) {
-      elements.generatorStatus.textContent = "Personligt brev kopierat till urklipp.";
-    }
-  } catch {
-    if (elements.generatorStatus) {
-      elements.generatorStatus.textContent =
-        "Kunde inte kopiera automatiskt. Markera brevet manuellt och kopiera det.";
-    }
-  }
-});
-
 elements.useLocationButton?.addEventListener("click", () => {
   if (!navigator.geolocation) {
     state.commuteStatusMessage = "Din webbläsare stöder inte automatisk platsdelning.";
@@ -3748,7 +3605,6 @@ elements.commuteDepartureInput?.addEventListener("change", (event) => {
 loadStoredState();
 setupCollapsiblePanels();
 render();
-initRepetitionStudio();
 await loadJobs();
 
 // Pilknapparna uppdateras högst en gång per bildruta, inte för varje scroll-händelse.
