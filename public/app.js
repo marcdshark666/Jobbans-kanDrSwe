@@ -337,6 +337,19 @@ function isDeadlinePassed(value = "") {
   return Boolean(deadline) && deadline < toLocalIsoDate();
 }
 
+// Annonser visas kvar i 2 månader efter passerad sista ansökningsdag.
+// Först därefter döljs de (data tas inte bort, bara visningen).
+function isDeadlineOlderThanGrace(value = "") {
+  const deadline = parseDeadline(value);
+  if (!deadline) {
+    return false;
+  }
+
+  const cutoff = new Date();
+  cutoff.setMonth(cutoff.getMonth() - 2);
+  return deadline < toLocalIsoDate(cutoff);
+}
+
 function daysUntilDeadline(value = "") {
   const deadline = parseDeadline(value);
   if (!deadline) {
@@ -1682,7 +1695,7 @@ function matchesSpecialtyFilter(job) {
 }
 
 function matchesDeadlineFilter(job) {
-  return !state.hideExpired || !isDeadlinePassed(job.applicationDeadline);
+  return !state.hideExpired || !isDeadlineOlderThanGrace(job.applicationDeadline);
 }
 
 function matchesSourceFilter(job) {
@@ -1855,7 +1868,7 @@ function countByCategory() {
 }
 
 function countExpiredJobs() {
-  return getGroupedJobs().filter((job) => isDeadlinePassed(job.applicationDeadline)).length;
+  return getGroupedJobs().filter((job) => isDeadlineOlderThanGrace(job.applicationDeadline)).length;
 }
 
 function countBySource() {
@@ -2010,8 +2023,8 @@ function renderAgeFilters() {
   expiredButton.type = "button";
   expiredButton.className = `category-pill expired-toggle ${state.hideExpired ? "is-active" : ""}`;
   expiredButton.setAttribute("aria-pressed", state.hideExpired ? "true" : "false");
-  expiredButton.title = "Döljer annonser där sista ansökningsdag redan har passerat.";
-  expiredButton.innerHTML = `<span>Dölj passerad sista dag</span><strong>${expiredCount}</strong>`;
+  expiredButton.title = "Döljer annonser där sista ansökningsdag passerades för mer än 2 månader sedan.";
+  expiredButton.innerHTML = `<span>Dölj utgångna (över 2 mån)</span><strong>${expiredCount}</strong>`;
   expiredButton.addEventListener("click", () => {
     state.hideExpired = !state.hideExpired;
     persistState();
