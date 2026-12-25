@@ -43,7 +43,90 @@ const subscriptionState = {
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
-app.use("/data", express.static(path.join(__dirname, "data")));
+
+// Bara jobbcachen får serveras ur data/ - mappen innehåller även
+// subscribers.local.json med e-postadresser och avregistreringsnycklar.
+app.get("/data/jobs-cache.json", async (_req, res) => {
+  for (const candidate of new Set([writableCacheFile, cacheFile])) {
+    try {
+      await fs.access(candidate);
+      res.sendFile(candidate, { headers: { "cache-control": "no-cache" } });
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        console.error("Kunde inte läsa " + candidate + ":", error.message);
+      }
+    }
+  }
+
+  res.status(404).json({ error: "Jobbcachen finns inte ännu." });
+});
+app.use("/data", (_req, res) => {
+  res.status(404).json({ error: "Hittades inte" });
+});
+
+function escapeHtml(value = "") {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Endast http/https-länkar får hamna i mail (inga javascript:- eller data:-länkar).
+function safeHttpUrl(value = "") {
+  try {
+    const url = new URL(String(value ?? ""));
+    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : "";
+  } catch {
+    return "";
+  }
+}
+
+// Enkel minnesbaserad begränsning per IP. Räcker för en instans; på Vercel
+// gäller den per varm instans, vilket ändå bromsar upprepade anrop.
+const rateLimitBuckets = new Map();
+
+function clientIp(req) {
+  const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim();
+  return forwarded || req.ip || req.socket?.remoteAddress || "okänd";
+}
+
+function rateLimit({ name, max, windowMs }) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = `${name}|${clientIp(req)}`;
+    const recent = (rateLimitBuckets.get(key) ?? []).filter((timestamp) => now - timestamp < windowMs);
+
+    if (recent.length >= max) {
+      rateLimitBuckets.set(key, recent);
+      res.set("retry-after", String(Math.max(1, Math.ceil((windowMs - (now - recent[0])) / 1000))));
+      res.status(429).json({ error: "För många förfrågningar. Vänta en stund och försök igen." });
+      return;
+    }
+
+    recent.push(now);
+    rateLimitBuckets.set(key, recent);
+
+    if (rateLimitBuckets.size > 5000) {
+      for (const [bucketKey, timestamps] of rateLimitBuckets) {
+        if (!timestamps.some((timestamp) => now - timestamp < windowMs)) {
+          rateLimitBuckets.delete(bucketKey);
+        }
+      }
+    }
+
+    next();
+  };
+}
+
+const tenMinutesMs = 10 * 60 * 1000;
+const refreshLimiter = rateLimit({ name: "refresh", max: 5, windowMs: tenMinutesMs });
+const subscriptionLimiter = rateLimit({ name: "subscriptions", max: 5, windowMs: tenMinutesMs });
+const subscriptionTestLimiter = rateLimit({ name: "subscriptions-test", max: 5, windowMs: tenMinutesMs });
+// Google Maps-anrop kan kosta pengar.
+const commuteLimiter = rateLimit({ name: "commute", max: 30, windowMs: tenMinutesMs });
 
 async function ensureDataDirectory() {
   try {
@@ -72,12 +155,21 @@ async function readFirstExisting(candidates) {
   throw missing;
 }
 
+// Skriver till en temporär fil och byter sedan namn, så att en avbruten
+// skrivning aldrig lämnar en halv JSON-fil efter sig.
 async function writeIfPossible(file, contents) {
+  const temporaryFile = `${file}.tmp`;
   try {
-    await fs.writeFile(file, contents, "utf8");
+    await fs.writeFile(temporaryFile, contents, "utf8");
+    await fs.rename(temporaryFile, file);
     return true;
   } catch (error) {
     console.error("Kunde inte skriva " + file + ":", error.message);
+    try {
+      await fs.rm(temporaryFile, { force: true });
+    } catch (cleanupError) {
+      console.error("Kunde inte ta bort " + temporaryFile + ":", cleanupError.message);
+    }
     return false;
   }
 }
@@ -303,26 +395,31 @@ function normalizeSubscriber(entry = {}) {
   };
 }
 
-function findSubscriptionIndex({ profileId = "", email = "" } = {}) {
+// E-postadressen är prenumerationens nyckel. Profil-id räcker aldrig ensamt,
+// annars kan vem som helst med någon annans profil-id byta deras adress.
+function findSubscriptionIndex({ profileId = "", email = "", requireProfileMatch = false } = {}) {
   const normalizedProfileId = normalizeProfileId(profileId);
   const normalizedEmail = normalizeEmail(email);
 
+  if (!normalizedEmail) {
+    return -1;
+  }
+
   if (normalizedProfileId) {
-    const byProfile = subscriptionState.subscribers.findIndex(
-      (subscriber) => subscriber.profileId === normalizedProfileId
+    const exact = subscriptionState.subscribers.findIndex(
+      (subscriber) =>
+        subscriber.profileId === normalizedProfileId && normalizeEmail(subscriber.email) === normalizedEmail
     );
-    if (byProfile >= 0) {
-      return byProfile;
+    if (exact >= 0 || requireProfileMatch) {
+      return exact;
     }
+  } else if (requireProfileMatch) {
+    return -1;
   }
 
-  if (normalizedEmail) {
-    return subscriptionState.subscribers.findIndex(
-      (subscriber) => normalizeEmail(subscriber.email) === normalizedEmail
-    );
-  }
-
-  return -1;
+  return subscriptionState.subscribers.findIndex(
+    (subscriber) => normalizeEmail(subscriber.email) === normalizedEmail
+  );
 }
 
 function findSubscription(criteria = {}) {
@@ -330,10 +427,33 @@ function findSubscription(criteria = {}) {
   return index >= 0 ? subscriptionState.subscribers[index] : null;
 }
 
+// Det som får skickas till webbläsaren: aldrig avregistreringsnyckeln.
+function publicSubscriber(subscriber) {
+  if (!subscriber) {
+    return null;
+  }
+
+  return {
+    email: subscriber.email,
+    profileId: subscriber.profileId,
+    profileName: subscriber.profileName,
+    notifications: subscriber.notifications,
+    createdAt: subscriber.createdAt,
+    updatedAt: subscriber.updatedAt,
+    confirmedAt: subscriber.confirmedAt,
+    lastCheckedAt: subscriber.lastCheckedAt,
+    lastEmailedAt: subscriber.lastEmailedAt,
+    lastTestedAt: subscriber.lastTestedAt,
+    unsubscribedAt: subscriber.unsubscribedAt,
+  };
+}
+
 function upsertSubscription({ email, notifications, profileId = "", profileName = "" }) {
   const normalizedEmail = normalizeEmail(email);
   const now = new Date().toISOString();
   const normalizedProfileId = normalizeProfileId(profileId || normalizedEmail);
+  // Uppdatera bara en befintlig post med samma e-postadress (helst samma profil).
+  // En annan profils post med annan adress rörs aldrig - då skapas en ny post.
   const existingIndex = findSubscriptionIndex({
     profileId: normalizedProfileId,
     email: normalizedEmail,
@@ -343,7 +463,7 @@ function upsertSubscription({ email, notifications, profileId = "", profileName 
   if (existingIndex >= 0) {
     subscriptionState.subscribers[existingIndex] = normalizeSubscriber({
       ...subscriptionState.subscribers[existingIndex],
-      email: normalizedEmail,
+      email: subscriptionState.subscribers[existingIndex].email,
       profileId: normalizedProfileId,
       profileName: profileName || subscriptionState.subscribers[existingIndex].profileName || normalizedProfileId,
       notifications: notificationSettings,
@@ -369,8 +489,11 @@ function upsertSubscription({ email, notifications, profileId = "", profileName 
   return subscriber;
 }
 
-function removeSubscription({ profileId = "", email = "" } = {}) {
-  const index = findSubscriptionIndex({ profileId, email });
+// Kräver både e-post och profil-id, eller avregistreringsnyckeln.
+function removeSubscription({ profileId = "", email = "", token = "" } = {}) {
+  const index = token
+    ? subscriptionState.subscribers.findIndex((subscriber) => subscriber.unsubscribeToken === token)
+    : findSubscriptionIndex({ profileId, email, requireProfileMatch: true });
   if (index < 0) {
     return null;
   }
@@ -417,20 +540,24 @@ async function persistCache() {
 async function loadCache() {
   await ensureDataDirectory();
 
-  try {
-    const cached = JSON.parse(await readFirstExisting([writableCacheFile, cacheFile]));
-    Object.assign(state, {
-      jobs: cached.jobs ?? [],
-      sourceSummaries: cached.sourceSummaries ?? [],
-      stats: cached.stats ?? {},
-      history: cached.history ?? {},
-      lastUpdated: cached.lastUpdated ?? null,
-      nextScheduledRefreshAt: cached.nextScheduledRefreshAt ?? null,
-      lastError: cached.lastError ?? null,
-    });
-  } catch (error) {
-    if (error.code !== "ENOENT") {
-      console.error("Kunde inte läsa cachefil:", error);
+  // Är den skrivbara cachen trasig (t.ex. avbruten skrivning) provas nästa fil.
+  for (const candidate of new Set([writableCacheFile, cacheFile])) {
+    try {
+      const cached = JSON.parse(await fs.readFile(candidate, "utf8"));
+      Object.assign(state, {
+        jobs: cached.jobs ?? [],
+        sourceSummaries: cached.sourceSummaries ?? [],
+        stats: cached.stats ?? {},
+        history: cached.history ?? {},
+        lastUpdated: cached.lastUpdated ?? null,
+        nextScheduledRefreshAt: cached.nextScheduledRefreshAt ?? null,
+        lastError: cached.lastError ?? null,
+      });
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        console.error("Kunde inte läsa cachefil " + candidate + ":", error.message);
+      }
     }
   }
 }
@@ -600,33 +727,43 @@ function getUniqueJobsForNotifications(jobs = []) {
   return Array.from(grouped.values());
 }
 
-function buildNotificationEmailHtml(subscriber, jobsForSubscriber, baseUrl) {
-  const unsubscribeLink = baseUrl
-    ? `${baseUrl.replace(/\/$/, "")}/unsubscribe?token=${subscriber.unsubscribeToken}`
+function buildUnsubscribeLink(subscriber, baseUrl) {
+  const base = safeHttpUrl(baseUrl);
+  return base
+    ? `${base.replace(/\/$/, "")}/unsubscribe?token=${encodeURIComponent(subscriber.unsubscribeToken)}`
     : "";
+}
+
+function buildNotificationEmailHtml(subscriber, jobsForSubscriber, baseUrl) {
+  const unsubscribeLink = buildUnsubscribeLink(subscriber, baseUrl);
 
   const items = jobsForSubscriber
-    .map(
-      (job) => `
+    .map((job) => {
+      const jobLink = safeHttpUrl(job.link);
+      return `
         <li style="margin:0 0 18px;padding:0;list-style:none;">
           <div style="padding:16px;border:1px solid #d8e6ee;border-radius:16px;background:#ffffff;">
-            <strong style="display:block;font-size:16px;color:#10212b;">${job.title}</strong>
+            <strong style="display:block;font-size:16px;color:#10212b;">${escapeHtml(job.title)}</strong>
             <span style="display:block;margin-top:6px;color:#45606c;font-size:13px;">
-              ${job.category} · ${job.roleLabel ?? "Läkare"} · ${job.employer || "Arbetsgivare ej angiven"}
+              ${escapeHtml(job.category)} · ${escapeHtml(job.roleLabel ?? "Läkare")} · ${escapeHtml(job.employer || "Arbetsgivare ej angiven")}
             </span>
             <span style="display:block;margin-top:4px;color:#45606c;font-size:13px;">
-              ${job.location || "Okänd ort"} · ${job.sourceNames?.join(", ") || job.sourceName || "Okänd källa"}
+              ${escapeHtml(job.location || "Okänd ort")} · ${escapeHtml(job.sourceNames?.join(", ") || job.sourceName || "Okänd källa")}
             </span>
             <p style="margin:10px 0 0;color:#2d4754;font-size:14px;line-height:1.6;">
-              ${job.roleSummary || "Ny matchande annons upptäckt."}
+              ${escapeHtml(job.roleSummary || "Ny matchande annons upptäckt.")}
             </p>
-            <a href="${job.link}" style="display:inline-block;margin-top:12px;color:#0f7c8c;text-decoration:none;font-weight:700;">
+            ${
+              jobLink
+                ? `<a href="${escapeHtml(jobLink)}" style="display:inline-block;margin-top:12px;color:#0f7c8c;text-decoration:none;font-weight:700;">
               Öppna annons
-            </a>
+            </a>`
+                : ""
+            }
           </div>
         </li>
-      `
-    )
+      `;
+    })
     .join("");
 
   return `
@@ -634,13 +771,13 @@ function buildNotificationEmailHtml(subscriber, jobsForSubscriber, baseUrl) {
       <div style="max-width:760px;margin:0 auto;">
         <h1 style="margin:0 0 8px;font-size:28px;">Nya läkarjobb matchar ditt konto</h1>
         <p style="margin:0 0 18px;line-height:1.6;color:#45606c;">
-          Hej. Här är ${jobsForSubscriber.length} nya annons${jobsForSubscriber.length === 1 ? "" : "er"} som matchar dina val för ${subscriber.email}.
+          Hej. Här är ${jobsForSubscriber.length} nya annons${jobsForSubscriber.length === 1 ? "" : "er"} som matchar dina val för ${escapeHtml(subscriber.email)}.
         </p>
         <ul style="margin:0;padding:0;">${items}</ul>
         ${
           unsubscribeLink
             ? `<p style="margin-top:18px;color:#45606c;font-size:13px;line-height:1.6;">
-                 Vill du inte ha fler notiser? <a href="${unsubscribeLink}" style="color:#0f7c8c;">Avregistrera dig här</a>.
+                 Vill du inte ha fler notiser? <a href="${escapeHtml(unsubscribeLink)}" style="color:#0f7c8c;">Avregistrera dig här</a>.
                </p>`
             : ""
         }
@@ -650,28 +787,28 @@ function buildNotificationEmailHtml(subscriber, jobsForSubscriber, baseUrl) {
 }
 
 function buildSubscriptionWelcomeEmailHtml(subscriber, baseUrl) {
-  const unsubscribeLink = baseUrl
-    ? `${baseUrl.replace(/\/$/, "")}/unsubscribe?token=${subscriber.unsubscribeToken}`
-    : "";
+  const unsubscribeLink = buildUnsubscribeLink(subscriber, baseUrl);
+  const templates = subscriber.notifications.templates ?? [];
+  const categories = subscriber.notifications.categories ?? [];
 
   return `
     <div style="font-family:Arial,sans-serif;background:#f4f8fb;padding:24px;color:#10212b;">
       <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d8e6ee;border-radius:20px;padding:24px;">
         <h1 style="margin:0 0 10px;font-size:28px;">Din prenumeration är nu kopplad</h1>
         <p style="margin:0 0 14px;line-height:1.7;color:#45606c;">
-          Profilen <strong>${subscriber.profileName}</strong> skickar nu jobbnotiser till <strong>${subscriber.email}</strong>.
+          Profilen <strong>${escapeHtml(subscriber.profileName)}</strong> skickar nu jobbnotiser till <strong>${escapeHtml(subscriber.email)}</strong>.
         </p>
         <p style="margin:0 0 14px;line-height:1.7;color:#45606c;">
-          Intervall: var ${subscriber.notifications.intervalValue} ${subscriber.notifications.intervalUnit === "days" ? "dag" : "timme"}${subscriber.notifications.intervalValue === 1 ? "" : "r"}.
+          Intervall: var ${escapeHtml(subscriber.notifications.intervalValue)} ${subscriber.notifications.intervalUnit === "days" ? "dag" : "timme"}${subscriber.notifications.intervalValue === 1 ? "" : "r"}.
         </p>
         <p style="margin:0 0 14px;line-height:1.7;color:#45606c;">
-          Områden: ${subscriber.notifications.templates.length ? subscriber.notifications.templates.join(", ") : "alla"}.
-          Roller: ${subscriber.notifications.categories.length ? subscriber.notifications.categories.join(", ") : "alla"}.
+          Områden: ${templates.length ? escapeHtml(templates.join(", ")) : "alla"}.
+          Roller: ${categories.length ? escapeHtml(categories.join(", ")) : "alla"}.
         </p>
         ${
           unsubscribeLink
             ? `<p style="margin:18px 0 0;color:#45606c;font-size:13px;line-height:1.6;">
-                 Vill du koppla bort notiserna? <a href="${unsubscribeLink}" style="color:#0f7c8c;">Avregistrera dig här</a>.
+                 Vill du koppla bort notiserna? <a href="${escapeHtml(unsubscribeLink)}" style="color:#0f7c8c;">Avregistrera dig här</a>.
                </p>`
             : ""
         }
@@ -681,16 +818,14 @@ function buildSubscriptionWelcomeEmailHtml(subscriber, baseUrl) {
 }
 
 function buildSubscriptionTestEmailHtml(subscriber, baseUrl) {
-  const unsubscribeLink = baseUrl
-    ? `${baseUrl.replace(/\/$/, "")}/unsubscribe?token=${subscriber.unsubscribeToken}`
-    : "";
+  const unsubscribeLink = buildUnsubscribeLink(subscriber, baseUrl);
 
   return `
     <div style="font-family:Arial,sans-serif;background:#f4f8fb;padding:24px;color:#10212b;">
       <div style="max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d8e6ee;border-radius:20px;padding:24px;">
         <h1 style="margin:0 0 10px;font-size:28px;">Testmail från Läkarjobb Radar</h1>
         <p style="margin:0 0 14px;line-height:1.7;color:#45606c;">
-          Det här mailet bekräftar att prenumerationen för <strong>${subscriber.profileName}</strong> kan nå <strong>${subscriber.email}</strong>.
+          Det här mailet bekräftar att prenumerationen för <strong>${escapeHtml(subscriber.profileName)}</strong> kan nå <strong>${escapeHtml(subscriber.email)}</strong>.
         </p>
         <p style="margin:0 0 14px;line-height:1.7;color:#45606c;">
           Nästa riktiga utskick kommer när nya annonser matchar dina val.
@@ -698,7 +833,7 @@ function buildSubscriptionTestEmailHtml(subscriber, baseUrl) {
         ${
           unsubscribeLink
             ? `<p style="margin:18px 0 0;color:#45606c;font-size:13px;line-height:1.6;">
-                 Vill du koppla bort notiserna? <a href="${unsubscribeLink}" style="color:#0f7c8c;">Avregistrera dig här</a>.
+                 Vill du koppla bort notiserna? <a href="${escapeHtml(unsubscribeLink)}" style="color:#0f7c8c;">Avregistrera dig här</a>.
                </p>`
             : ""
         }
@@ -739,7 +874,7 @@ async function sendSubscriptionWelcomeEmail(subscriber) {
   const baseUrl = process.env.APP_BASE_URL || `http://localhost:${port}`;
   const result = await sendEmailMessage({
     to: subscriber.email,
-    subject: `Prenumerationen ar kopplad for ${subscriber.profileName}`,
+    subject: `Prenumerationen är kopplad för ${subscriber.profileName}`,
     html: buildSubscriptionWelcomeEmailHtml(subscriber, baseUrl),
   });
 
@@ -756,7 +891,7 @@ async function sendSubscriptionTestEmail(subscriber) {
   const baseUrl = process.env.APP_BASE_URL || `http://localhost:${port}`;
   const result = await sendEmailMessage({
     to: subscriber.email,
-    subject: `Testmail fran Lakarjobb Radar for ${subscriber.profileName}`,
+    subject: `Testmail från Läkarjobb Radar för ${subscriber.profileName}`,
     html: buildSubscriptionTestEmailHtml(subscriber, baseUrl),
   });
 
@@ -778,53 +913,64 @@ async function sendEmailNotifications(jobs = []) {
   const uniqueJobs = getUniqueJobsForNotifications(jobs);
   const now = new Date();
 
-  for (const subscriber of subscriptionState.subscribers) {
-    if (!subscriber.notifications?.enabled || subscriber.unsubscribedAt) {
-      continue;
-    }
-
-    const lastCheckedAt = toDate(subscriber.lastCheckedAt) ?? toDate(subscriber.confirmedAt) ?? new Date(0);
-    const lastEmailedAt = toDate(subscriber.lastEmailedAt);
-    const minimumGapMs = (subscriber.notifications.frequencyHours ?? 6) * 60 * 60 * 1000;
-
-    if (lastEmailedAt && now.getTime() - lastEmailedAt.getTime() < minimumGapMs) {
-      continue;
-    }
-
-    const relevantJobs = uniqueJobs.filter((job) => {
-      const discoveredAt = toDate(job.firstSeenAt) ?? toDate(job.detectedAt) ?? toDate(job.lastUpdated);
-      if (!discoveredAt || discoveredAt.getTime() <= lastCheckedAt.getTime()) {
-        return false;
+  try {
+    for (const subscriber of subscriptionState.subscribers) {
+      if (!subscriber.notifications?.enabled || subscriber.unsubscribedAt) {
+        continue;
       }
 
-      if (!matchesTemplatePreference(job, subscriber.notifications.templates ?? [])) {
-        return false;
+      try {
+        const lastCheckedAt = toDate(subscriber.lastCheckedAt) ?? toDate(subscriber.confirmedAt) ?? new Date(0);
+        const lastEmailedAt = toDate(subscriber.lastEmailedAt);
+        const minimumGapMs = (subscriber.notifications.frequencyHours ?? 6) * 60 * 60 * 1000;
+
+        if (lastEmailedAt && now.getTime() - lastEmailedAt.getTime() < minimumGapMs) {
+          continue;
+        }
+
+        const relevantJobs = uniqueJobs.filter((job) => {
+          const discoveredAt = toDate(job.firstSeenAt) ?? toDate(job.detectedAt) ?? toDate(job.lastUpdated);
+          if (!discoveredAt || discoveredAt.getTime() <= lastCheckedAt.getTime()) {
+            return false;
+          }
+
+          if (!matchesTemplatePreference(job, subscriber.notifications.templates ?? [])) {
+            return false;
+          }
+
+          const selectedCategories = subscriber.notifications.categories ?? [];
+          return selectedCategories.length === 0 || selectedCategories.includes(job.category);
+        });
+
+        if (!relevantJobs.length) {
+          // Inget att missa - flytta fram kontrollpunkten.
+          subscriber.lastCheckedAt = now.toISOString();
+          continue;
+        }
+
+        const response = await sendEmailMessage({
+          to: subscriber.email,
+          subject: `${relevantJobs.length} nya läkarjobb matchar dina filter`,
+          html: buildNotificationEmailHtml(subscriber, relevantJobs, baseUrl),
+        });
+
+        // Misslyckas utskicket ligger kontrollpunkten kvar, så jobben skickas nästa gång.
+        if (response.sent) {
+          subscriber.lastCheckedAt = now.toISOString();
+          subscriber.lastEmailedAt = now.toISOString();
+          subscriber.updatedAt = now.toISOString();
+        } else {
+          console.error(`Jobbnotis till en prenumerant misslyckades: ${response.reason}`);
+        }
+      } catch (error) {
+        console.error("Jobbnotis till en prenumerant misslyckades:", error instanceof Error ? error.message : error);
       }
-
-      const selectedCategories = subscriber.notifications.categories ?? [];
-      return selectedCategories.length === 0 || selectedCategories.includes(job.category);
-    });
-
-    subscriber.lastCheckedAt = now.toISOString();
-
-    if (!relevantJobs.length) {
-      continue;
     }
-
-    const response = await sendEmailMessage({
-      to: subscriber.email,
-      subject: `${relevantJobs.length} nya lakarjobb matchar dina filter`,
-      html: buildNotificationEmailHtml(subscriber, relevantJobs, baseUrl),
-    });
-
-    if (response.sent) {
-      subscriber.lastEmailedAt = now.toISOString();
-      subscriber.updatedAt = now.toISOString();
-    }
+  } finally {
+    await persistSubscriptions();
   }
-
-  await persistSubscriptions();
 }
+
 function payload() {
   return {
     jobs: state.jobs,
@@ -839,7 +985,7 @@ function payload() {
 
 async function refreshJobs({ reason = "manual" } = {}) {
   if (state.isRefreshing) {
-    return payload();
+    return { ...payload(), isRefreshing: true };
   }
 
   state.isRefreshing = true;
@@ -847,21 +993,30 @@ async function refreshJobs({ reason = "manual" } = {}) {
   let thrownError = null;
 
   try {
-    const nextSnapshot = await aggregateJobs({ previousHistory: state.history });
+    const previousCount = state.jobs.length;
+    const nextSnapshot = await aggregateJobs({ previousHistory: state.history, previousJobs: state.jobs });
+    const nextCount = nextSnapshot.jobs.length;
 
-    state.jobs = nextSnapshot.jobs;
-    state.sourceSummaries = nextSnapshot.sourceSummaries;
-    state.stats = nextSnapshot.stats;
-    state.history = nextSnapshot.history;
-    state.lastUpdated = nextSnapshot.lastUpdated;
-    state.nextScheduledRefreshAt = buildNextRefreshTimestamp();
+    // Skydd mot halvtrasig hämtning: tappar vi mer än 40 % av en stor cache behålls den gamla.
+    if (previousCount >= 200 && nextCount < previousCount * 0.6) {
+      state.lastError = `Bara ${nextCount} av ${previousCount} jobb hämtades – behåller förra cachen`;
+      console.error(`[refresh:${reason}] ${state.lastError}`);
+      await persistCache();
+    } else {
+      state.jobs = nextSnapshot.jobs;
+      state.sourceSummaries = nextSnapshot.sourceSummaries;
+      state.stats = nextSnapshot.stats;
+      state.history = nextSnapshot.history;
+      state.lastUpdated = nextSnapshot.lastUpdated;
+      state.nextScheduledRefreshAt = buildNextRefreshTimestamp();
 
-    await persistCache();
-    await sendEmailNotifications(state.jobs);
+      await persistCache();
+      await sendEmailNotifications(state.jobs);
 
-    console.log(
-      `[refresh:${reason}] ${state.jobs.length} jobb hämtade från ${state.sourceSummaries.length} källor`
-    );
+      console.log(
+        `[refresh:${reason}] ${state.jobs.length} jobb hämtade från ${state.sourceSummaries.length} källor`
+      );
+    }
   } catch (error) {
     state.lastError = error instanceof Error ? error.message : String(error);
     await persistCache();
@@ -877,7 +1032,7 @@ async function refreshJobs({ reason = "manual" } = {}) {
   return payload();
 }
 
-app.get("/api/jobs", async (req, res) => {
+app.get("/api/jobs", (req, res, next) => (req.query.refresh === "1" ? refreshLimiter(req, res, next) : next()), async (req, res) => {
   try {
     if (req.query.refresh === "1") {
       await refreshJobs({ reason: "query" });
@@ -892,7 +1047,7 @@ app.get("/api/jobs", async (req, res) => {
   }
 });
 
-app.post("/api/refresh", async (_req, res) => {
+app.post("/api/refresh", refreshLimiter, async (_req, res) => {
   try {
     const refreshed = await refreshJobs({ reason: "button" });
     res.json(refreshed);
@@ -909,15 +1064,18 @@ app.get("/api/status", (_req, res) => {
 });
 
 app.get("/api/subscriptions", (req, res) => {
+  const profileId = String(req.query.profileId ?? "");
+  // Med profil-id måste både profil och e-post stämma; utan e-post svarar vi aldrig med en adress.
   const subscription = findSubscription({
-    profileId: String(req.query.profileId ?? ""),
+    profileId,
     email: String(req.query.email ?? ""),
+    requireProfileMatch: Boolean(normalizeProfileId(profileId)),
   });
 
-  res.json({ subscription });
+  res.json({ subscription: publicSubscriber(subscription) });
 });
 
-app.post("/api/subscriptions", async (req, res) => {
+app.post("/api/subscriptions", subscriptionLimiter, async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
     if (!looksLikeEmail(email)) {
@@ -941,23 +1099,23 @@ app.post("/api/subscriptions", async (req, res) => {
     }
 
     const message = welcomeResult.sent
-      ? `E-postnotiser ar sparade for ${subscription.email}. Ett bekraftelsemail har skickats.`
-      : `E-postnotiser ar sparade for ${subscription.email}.`;
+      ? `E-postnotiser är sparade för ${subscription.email}. Ett bekräftelsemail har skickats.`
+      : `E-postnotiser är sparade för ${subscription.email}.`;
 
     res.json({
       message,
-      subscription,
+      subscription: publicSubscriber(subscription),
       welcomeSent: welcomeResult.sent,
       welcomeReason: welcomeResult.reason,
     });
   } catch (error) {
     res.status(500).json({
-      error: error instanceof Error ? error.message : "Okant fel",
+      error: error instanceof Error ? error.message : "Okänt fel",
     });
   }
 });
 
-app.post("/api/subscriptions/test", async (req, res) => {
+app.post("/api/subscriptions/test", subscriptionTestLimiter, async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
     if (!looksLikeEmail(email)) {
@@ -976,7 +1134,7 @@ app.post("/api/subscriptions/test", async (req, res) => {
     const testResult = await sendSubscriptionTestEmail(subscription);
     if (!testResult.sent) {
       res.status(503).json({
-        error: "Mailtjansten ar inte konfigurerad just nu.",
+        error: "Mailtjänsten är inte konfigurerad just nu.",
         reason: testResult.reason,
       });
       return;
@@ -986,21 +1144,27 @@ app.post("/api/subscriptions/test", async (req, res) => {
     res.json({
       message: `Testmail skickat till ${subscription.email}.`,
       sentAt: subscription.lastTestedAt,
-      subscription,
+      subscription: publicSubscriber(subscription),
     });
   } catch (error) {
     res.status(500).json({
-      error: error instanceof Error ? error.message : "Okant fel",
+      error: error instanceof Error ? error.message : "Okänt fel",
     });
   }
 });
 
 app.delete("/api/subscriptions", async (req, res) => {
   try {
-    const removed = removeSubscription({
-      profileId: String(req.body?.profileId ?? ""),
-      email: String(req.body?.email ?? ""),
-    });
+    const token = String(req.body?.token ?? "").trim();
+    const profileId = String(req.body?.profileId ?? "");
+    const email = String(req.body?.email ?? "");
+
+    if (!token && (!normalizeEmail(email) || !normalizeProfileId(profileId))) {
+      res.status(400).json({ error: "Både e-postadress och profil behövs för att koppla bort prenumerationen." });
+      return;
+    }
+
+    const removed = removeSubscription({ profileId, email, token });
 
     if (!removed) {
       res.status(404).json({ error: "Prenumerationen kunde inte hittas." });
@@ -1009,12 +1173,12 @@ app.delete("/api/subscriptions", async (req, res) => {
 
     await persistSubscriptions();
     res.json({
-      message: `E-postprenumerationen for ${removed.email} ar bortkopplad.`,
-      removed,
+      message: `E-postprenumerationen för ${removed.email} är bortkopplad.`,
+      removed: publicSubscriber(removed),
     });
   } catch (error) {
     res.status(500).json({
-      error: error instanceof Error ? error.message : "Okant fel",
+      error: error instanceof Error ? error.message : "Okänt fel",
     });
   }
 });
@@ -1043,16 +1207,16 @@ app.get("/unsubscribe", async (req, res) => {
         </head>
         <body style="font-family:Arial,sans-serif;padding:32px;background:#f4f8fb;color:#10212b;">
           <h1>Du är nu avregistrerad</h1>
-          <p>Inga fler jobbnotiser skickas till <strong>${subscriber.email}</strong>.</p>
+          <p>Inga fler jobbnotiser skickas till <strong>${escapeHtml(subscriber.email)}</strong>.</p>
         </body>
       </html>
     `);
   } catch (error) {
-    res.status(500).send(`<h1>Något gick fel</h1><p>${error instanceof Error ? error.message : "Okänt fel"}</p>`);
+    res.status(500).send(`<h1>Något gick fel</h1><p>${escapeHtml(error instanceof Error ? error.message : "Okänt fel")}</p>`);
   }
 });
 
-app.post("/api/commute", async (req, res) => {
+app.post("/api/commute", commuteLimiter, async (req, res) => {
   try {
     const origin = String(req.body?.origin ?? "").trim();
     const destination = String(req.body?.destination ?? "").trim();

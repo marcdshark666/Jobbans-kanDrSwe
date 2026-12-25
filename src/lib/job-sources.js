@@ -10,11 +10,12 @@ import {
   cleanUrl,
   containsExcludedNonDoctorRole,
   createHistoryEntry,
-  extractDate,
+  extractApplicationDeadline,
   extractContactEntries,
   extractEmployer,
   extractEmployerSafe,
   extractLocation,
+  extractPublishedDate,
   extractStartInfo,
   extractStartInfoSafe,
   hasExpiredDeadlineNotice,
@@ -132,6 +133,9 @@ const sources = [
     // /jobb/lakare/ ar en sokruta utan traffar; lakarlistan ligger pa /alla/lakarjobb/.
     url: "https://vakanser.se/alla/lakarjobb/",
     allowHref: ["/jobb/"],
+    // Listan saknar egna kort per annons; en container med flera annonslankar
+    // gav grannannonsens ort. Da anvands bara lankens egen text.
+    singleLinkContext: true,
   },
   {
     id: "varbi",
@@ -362,7 +366,8 @@ async function collectArbetsformedlingen(source) {
         location: location || extractLocation(combined),
         employer: employer || extractEmployerSafe(combined, source.name),
         startInfo: extractStartInfoSafe(combined),
-        publishedAt: hit?.publication_date ? hit.publication_date.slice(0, 19) : extractDate(combined),
+        applicationDeadline: deadline ? deadline.slice(0, 10) : extractApplicationDeadline(combined),
+        publishedAt: hit?.publication_date ? hit.publication_date.slice(0, 19) : extractPublishedDate(combined, deadline.slice(0, 10)),
         link,
         stockholmMatch: matchesStockholm(combined),
         uppsalaMatch: matchesUppsala(combined),
@@ -385,7 +390,7 @@ async function collectArbetsformedlingen(source) {
 const regionUppsalaApiUrl = "https://regionuppsala.se/api/VacancyApi/GetVacancies/";
 const regionUppsalaListUrl = "https://regionuppsala.se/jobb-och-utbildning/lediga-tjanster/";
 const regionUppsalaPageSize = 100;
-const regionUppsalaMaxPages = 5;
+const regionUppsalaMaxPages = 15;
 // CurrentPageId kommer från :model på <vacancy-list> i deras egen sida.
 const regionUppsalaCurrentPageId = 18;
 
@@ -481,7 +486,9 @@ async function collectRegionUppsala(source) {
         location: location || extractLocation(combined),
         employer: employer || extractEmployerSafe(combined, source.name),
         startInfo: extractStartInfoSafe(combined),
-        publishedAt: extractDate(combined),
+        applicationDeadline: deadline || extractApplicationDeadline(combined),
+        // combined innehaller bara sista ansokningsdagen, sa extractDate gav deadline som publiceringsdatum.
+        publishedAt: pickRegionUppsalaPublishedAt(item),
         link,
         stockholmMatch: matchesStockholm(combined),
         uppsalaMatch: matchesUppsala(combined),
@@ -490,13 +497,25 @@ async function collectRegionUppsala(source) {
       });
     }
 
-    const totalCount = Number(payload?.TotalCount) || 0;
-    if (items.length < regionUppsalaPageSize || page * regionUppsalaPageSize >= totalCount) {
+    if (items.length < regionUppsalaPageSize) {
+      break;
+    }
+
+    // Saknas TotalCount fortsatter vi sa lange sidorna ar fulla.
+    const totalCount = Number(payload?.TotalCount);
+    if (Number.isFinite(totalCount) && totalCount > 0 && page * regionUppsalaPageSize >= totalCount) {
       break;
     }
   }
 
   return candidates;
+}
+
+function pickRegionUppsalaPublishedAt(item = {}) {
+  const value = [item?.PublishDate, item?.PublishedDate, item?.PublicationDate, item?.Published].find(
+    (candidate) => typeof candidate === "string" && /^\d{4}-\d{2}-\d{2}/.test(candidate)
+  );
+  return value ? value.slice(0, 19) : null;
 }
 
 function extractDocumentText(html = "") {
@@ -608,6 +627,14 @@ async function enrichJobFromDetail(job, source) {
       roleSummary: buildRoleSummary(job.title, combinedContext),
       employer: extractEmployerSafe(combinedContext, job.employer || source.name),
       startInfo: extractStartInfoSafe(combinedContext) || job.startInfo || "",
+      applicationDeadline:
+        job.applicationDeadline || extractApplicationDeadline(combinedContext) || "",
+      publishedAt:
+        job.publishedAt ||
+        extractPublishedDate(
+          combinedContext,
+          job.applicationDeadline || extractApplicationDeadline(combinedContext)
+        ),
       detailSnippet: detailText.slice(0, 320),
       contacts,
       uppsalaMatch: matchesUppsala(combinedContext),
@@ -632,7 +659,18 @@ function absolutize(sourceUrl, href = "") {
   }
 }
 
-function pickContextContainer($anchor) {
+function countAllowedLinks($, $container, source) {
+  const links = new Set();
+  $container.find("a[href]").each((_, element) => {
+    const href = absolutize(source.url, $(element).attr("href"));
+    if (href && !isIgnoredHref(href) && hrefMatchesRules(href, source)) {
+      links.add(cleanUrl(href));
+    }
+  });
+  return links.size;
+}
+
+function pickContextContainer($anchor, $, source) {
   const selectors = [
     "article",
     "li",
@@ -658,11 +696,15 @@ function pickContextContainer($anchor) {
 
     const text = normalizeWhitespace(candidate.text());
     if (text.length >= 12 && text.length <= 1600) {
+      // Innehaller containern flera annonser ar den inte annonsens eget kort.
+      if (source?.singleLinkContext && countAllowedLinks($, candidate.first(), source) > 1) {
+        return $anchor;
+      }
       return candidate.first();
     }
   }
 
-  return $anchor.parent();
+  return source?.singleLinkContext ? $anchor : $anchor.parent();
 }
 
 function pickTitle(parts) {
@@ -731,7 +773,7 @@ function extractCandidates(html, source) {
       return;
     }
 
-    const $container = pickContextContainer($anchor);
+    const $container = pickContextContainer($anchor, $, source);
     const textParts = [
       $anchor.attr("aria-label"),
       $anchor.attr("title"),
@@ -760,6 +802,7 @@ function extractCandidates(html, source) {
     }
 
     seenLinks.add(cleanedHref);
+    const applicationDeadline = extractApplicationDeadline(combined);
 
     candidates.push({
       sourceId: source.id,
@@ -772,7 +815,9 @@ function extractCandidates(html, source) {
       location: extractLocation(combined),
       employer: extractEmployerSafe(combined, source.name),
       startInfo: extractStartInfoSafe(combined),
-      publishedAt: extractDate(combined),
+      applicationDeadline,
+      // Forsta datumet i listtexten ar oftast sista ansokningsdagen, inte publiceringen.
+      publishedAt: extractPublishedDate(combined, applicationDeadline),
       link: cleanedHref,
       stockholmMatch: matchesStockholm(combined),
       uppsalaMatch: matchesUppsala(combined),
@@ -796,6 +841,8 @@ function dedupeWithinRefresh(jobs) {
 
   return Array.from(unique.values());
 }
+
+const historyRetentionMs = 120 * 24 * 60 * 60 * 1000;
 
 function enrichJobs(jobs, previousHistory = {}) {
   const now = new Date().toISOString();
@@ -825,21 +872,31 @@ function enrichJobs(jobs, previousHistory = {}) {
     history[historyKey] = createHistoryEntry(referenceJob, now, previousEntry, sourceNames);
   }
 
+  // Historik for annonser som inte setts pa 120 dagar rensas sa att cachen inte vaxer for evigt.
+  const pruneBefore = Date.now() - historyRetentionMs;
+  for (const [historyKey, entry] of Object.entries(history)) {
+    const lastSeen = Date.parse(entry?.lastSeenAt ?? "");
+    if (Number.isFinite(lastSeen) && lastSeen < pruneBefore) {
+      delete history[historyKey];
+    }
+  }
+
   const enrichedJobs = jobs.map((job) => {
     const historyKey = buildHistoryKey(job);
     const duplicateHintKey = buildDuplicateHintKey(job);
     const group = duplicateMap.get(duplicateHintKey) ?? [job];
     const previousEntry = previousHistory[historyKey];
+    const duplicateSources = Array.from(
+      new Set(group.map((item) => item.sourceName).filter((name) => name !== job.sourceName))
+    );
 
     return {
       ...job,
       id: buildJobId(job),
       historyKey,
       duplicateHintKey,
-      isDuplicate: group.length > 1,
-      duplicateSources: Array.from(
-        new Set(group.map((item) => item.sourceName).filter((name) => name !== job.sourceName))
-      ),
+      duplicateSources,
+      isDuplicate: duplicateSources.length > 0,
       seenBefore: Boolean(previousEntry),
       firstSeenAt: history[historyKey].firstSeenAt,
       firstSeenSource: history[historyKey].firstSource,
@@ -883,7 +940,13 @@ function buildStats(jobs, sourceSummaries) {
   };
 }
 
-export async function aggregateJobs({ previousHistory = {} } = {}) {
+function isApplicationDeadlinePassed(job) {
+  const deadline = typeof job.applicationDeadline === "string" ? job.applicationDeadline : "";
+  // Bara datum (AAAA-MM-DD): annonsen gar att soka hela sista dagen.
+  return /^\d{4}-\d{2}-\d{2}$/.test(deadline) && deadlineHasPassed(`${deadline}T23:59:59`);
+}
+
+export async function aggregateJobs({ previousHistory = {}, previousJobs = [] } = {}) {
   const sourceSummaries = [];
   const collectedJobs = [];
   const detailConcurrency = 4;
@@ -913,23 +976,39 @@ export async function aggregateJobs({ previousHistory = {} } = {}) {
           : "Inga relevanta läkarjobb hittades just nu",
       });
     } catch (error) {
+      // En kalla som ar nere ska inte tomma listan: behall dess jobb fran forra hamtningen.
+      const carriedJobs = Array.isArray(previousJobs)
+        ? previousJobs.filter((job) => job?.sourceId === source.id)
+        : [];
+      collectedJobs.push(...carriedJobs);
+      const errorMessage = error instanceof Error ? error.message : "Okänt fel";
       sourceSummaries.push({
         id: source.id,
         name: source.name,
         url: source.url,
         status: "error",
         count: 0,
-        message: error instanceof Error ? error.message : "Okänt fel",
+        carriedOver: carriedJobs.length,
+        message: carriedJobs.length
+          ? `${errorMessage} – visar ${carriedJobs.length} jobb från förra hämtningen`
+          : errorMessage,
       });
     }
   }
 
   const cleanedJobs = collectedJobs
-    .filter((job) => !isForeignJob(job) && !isNoiseTitle(job.title))
+    .filter((job) => !isForeignJob(job) && !isNoiseTitle(job.title) && !isApplicationDeadlinePassed(job))
     .map((job) => {
       const matches = resolveRegionMatches(job);
-      const region = detectRegion(job) || (matches.stockholmMatch ? "Stockholm" : matches.uppsalaMatch ? "Uppsala" : null);
-      return { ...job, ...matches, region: region || job.region || null };
+      const region =
+        detectRegion(job) ||
+        (matches.stockholmMatch ? "Stockholm" : matches.uppsalaMatch ? "Uppsala" : null) ||
+        job.region ||
+        null;
+      // Nar regionen ar kand avgor den Stockholm/Uppsala; annars de gamla matcharna.
+      return region
+        ? { ...job, ...matches, region, stockholmMatch: region === "Stockholm", uppsalaMatch: region === "Uppsala" }
+        : { ...job, ...matches, region: null };
     });
   const { jobs, history } = enrichJobs(dedupeWithinRefresh(cleanedJobs), previousHistory);
 

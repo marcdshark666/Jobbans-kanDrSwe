@@ -1,5 +1,5 @@
-﻿const repoUrl = "https://github.com/marcdshark666/Jobbans-kanDrSwe";
-const actionsUrl = `${repoUrl}/actions`;
+﻿import { SPECIALTY_LABELS, UNKNOWN_SPECIALTY, classifySpecialties } from "./specialties.js";
+
 const dataUrl = "./data/jobs-cache.json";
 
 // Rena statiska värdar (GitHub Pages, file://) saknar backend och läser cachen.
@@ -181,6 +181,7 @@ const ageFilters = [
 const sortOptions = [
   { id: "earliest", label: "Tidigast publicerad först" },
   { id: "latest", label: "Senast publicerad först" },
+  { id: "deadline", label: "Sista ansökningsdag först" },
   { id: "title", label: "Titel A-Ö" },
 ];
 
@@ -206,7 +207,9 @@ const state = {
   activeSort: "earliest",
   searchQuery: "",
   activeCategories: new Set(),
+  activeSpecialties: new Set(),
   activeSources: new Set(),
+  hideExpired: true,
   bookmarks: new Set(),
   statuses: {},
   accounts: {},
@@ -241,6 +244,7 @@ const elements = {
   templateButtons: document.querySelector("#templateButtons"),
   pipelineTabs: document.querySelector("#pipelineTabs"),
   categoryFilters: document.querySelector("#categoryFilters"),
+  specialtyFilters: document.querySelector("#specialtyFilters"),
   ageFilters: document.querySelector("#ageFilters"),
   sourceList: document.querySelector("#sourceList"),
   summaryGrid: document.querySelector("#summaryGrid"),
@@ -290,6 +294,66 @@ function normalizeLookup(value = "") {
     .trim();
 }
 
+// Jobbdata kommer från skrapade externa sidor: allt som hamnar i innerHTML escapas,
+// och bara http(s)-länkar släpps igenom (inga javascript:-länkar).
+function escapeHtml(value = "") {
+  return String(value ?? "").replace(
+    /[&<>"']/g,
+    (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]
+  );
+}
+
+// Egna SVG-ikoner ur sprite-arket i index.html (inga emojis eller Unicode-symboler).
+const SVG_NS = "http://www.w3.org/2000/svg";
+function createIcon(name) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const use = document.createElementNS(SVG_NS, "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+function safeUrl(value = "") {
+  try {
+    const url = new URL(String(value ?? ""), window.location.href);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : "#";
+  } catch {
+    return "#";
+  }
+}
+
+// Lokalt datum som YYYY-MM-DD (inte UTC), för jämförelser med sista ansökningsdag.
+function toLocalIsoDate(date = new Date()) {
+  const pad = (number) => String(number).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseDeadline(value = "") {
+  const match = String(value ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : "";
+}
+
+function isDeadlinePassed(value = "") {
+  const deadline = parseDeadline(value);
+  return Boolean(deadline) && deadline < toLocalIsoDate();
+}
+
+function daysUntilDeadline(value = "") {
+  const deadline = parseDeadline(value);
+  if (!deadline) {
+    return null;
+  }
+
+  const [year, month, day] = deadline.split("-").map(Number);
+  const target = new Date(year, month - 1, day);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((target.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+}
+
 function containsExcludedNonDoctorSignals(value = "") {
   return /sjukskotersk|underskotersk|skotersk|barnmorsk|omvardnad|nurse|nursing/i.test(
     normalizeLookup(value)
@@ -308,16 +372,16 @@ function ensureJobJumpControls() {
   const upButton = document.createElement("button");
   upButton.type = "button";
   upButton.className = "job-jump-button";
-  upButton.setAttribute("aria-label", "Hoppa till foregaende annons");
-  upButton.title = "Foregaende annons";
-  upButton.innerHTML = '<span aria-hidden="true">&#8593;</span>';
+  upButton.setAttribute("aria-label", "Hoppa till föregående annons");
+  upButton.title = "Föregående annons";
+  upButton.append(createIcon("chevron-up"));
 
   const downButton = document.createElement("button");
   downButton.type = "button";
   downButton.className = "job-jump-button";
   downButton.setAttribute("aria-label", "Hoppa till nästa annons");
   downButton.title = "Nästa annons";
-  downButton.innerHTML = '<span aria-hidden="true">&#8595;</span>';
+  downButton.append(createIcon("chevron-down"));
 
   upButton.addEventListener("click", () => {
     wakeJobJumpControls();
@@ -457,16 +521,23 @@ function toDate(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
+// Formatterarna skapas en gång: att bygga en ny Intl.DateTimeFormat per anrop kostade
+// över en sekund per rendering med ~1300 jobb.
+const timestampFormatter = new Intl.DateTimeFormat("sv-SE", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const dateOnlyFormatter = new Intl.DateTimeFormat("sv-SE", {
+  dateStyle: "medium",
+});
+
 function formatTimestamp(value) {
   const date = toDate(value);
   if (!date) {
     return value || "Ingen uppdatering ännu";
   }
 
-  return new Intl.DateTimeFormat("sv-SE", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
+  return timestampFormatter.format(date);
 }
 
 function formatDateOnly(value) {
@@ -475,9 +546,14 @@ function formatDateOnly(value) {
     return value || "Ej angivet";
   }
 
-  return new Intl.DateTimeFormat("sv-SE", {
-    dateStyle: "medium",
-  }).format(date);
+  return dateOnlyFormatter.format(date);
+}
+
+// Visar bara datum när klockslaget är exakt midnatt (källan angav då inget klockslag).
+function formatPublicationDate(date) {
+  return date && date.getHours() === 0 && date.getMinutes() === 0
+    ? formatDateOnly(date)
+    : formatTimestamp(date);
 }
 
 function isRelativePublicationValue(value = "") {
@@ -563,7 +639,7 @@ function buildPublicationLabel(rawValue, publicationDate, fallbackDate, isVerifi
       return `Publicerad ${formatDateOnly(publicationDate)}`;
     }
 
-    return `Publicerad ${formatTimestamp(publicationDate)}`;
+    return `Publicerad ${formatPublicationDate(publicationDate)}`;
   }
 
   if (rawValue && publicationDate && isRelativePublicationValue(rawValue)) {
@@ -575,7 +651,7 @@ function buildPublicationLabel(rawValue, publicationDate, fallbackDate, isVerifi
   }
 
   if (publicationDate) {
-    return `Publicerad ${formatTimestamp(publicationDate)}`;
+    return `Publicerad ${formatPublicationDate(publicationDate)}`;
   }
 
   if (fallbackDate) {
@@ -587,7 +663,13 @@ function buildPublicationLabel(rawValue, publicationDate, fallbackDate, isVerifi
 
 function getPublicationMeta(job) {
   const detectedDate = toDate(job.detectedAt) ?? toDate(job.firstSeenAt) ?? toDate(state.lastUpdated);
-  const parsedPublication = parsePublicationValue(job.publishedAt, detectedDate);
+  // Vissa skrapare (Varbi m.fl.) har sparat sista ansökningsdag som publiceringsdatum.
+  // Ett "publicerat" datum som är exakt sista dagen är därför inget publiceringsdatum.
+  const deadline = parseDeadline(job.applicationDeadline);
+  const publishedAtIsDeadline =
+    Boolean(deadline) && String(job.publishedAt ?? "").trim().slice(0, 10) === deadline;
+  const rawPublishedAt = publishedAtIsDeadline ? null : job.publishedAt ?? null;
+  const parsedPublication = parsePublicationValue(rawPublishedAt, detectedDate);
   const now = Date.now();
   const isFutureLikePublication =
     Boolean(parsedPublication) && parsedPublication.getTime() > now + 24 * 60 * 60 * 1000;
@@ -595,11 +677,11 @@ function getPublicationMeta(job) {
   const referenceDate = verifiedPublicationDate ?? detectedDate;
 
   return {
-    rawPublishedAt: job.publishedAt ?? null,
+    rawPublishedAt,
     publicationDate: verifiedPublicationDate,
     referenceDate,
     publicationLabel: buildPublicationLabel(
-      job.publishedAt ?? "",
+      rawPublishedAt ?? "",
       verifiedPublicationDate,
       detectedDate,
       Boolean(verifiedPublicationDate)
@@ -1049,13 +1131,18 @@ function looksLikeEmail(value = "") {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value).trim());
 }
 
+// datetime-local vill ha lokal tid. toISOString() ger UTC och visade därför 07:00 i stället för 08:00.
 function buildNextMondayEight() {
   const date = new Date();
   const day = date.getDay();
   const daysUntilMonday = ((8 - day) % 7) || 7;
   date.setDate(date.getDate() + daysUntilMonday);
-  date.setHours(8, 0, 0, 0);
-  return date.toISOString().slice(0, 16);
+  return `${toLocalIsoDate(date)}T08:00`;
+}
+
+function resolveCommuteDeparture(value = "") {
+  const parsed = toDate(value);
+  return parsed && parsed.getTime() > Date.now() ? value : buildNextMondayEight();
 }
 
 function loadStoredState() {
@@ -1069,9 +1156,19 @@ function loadStoredState() {
     }
 
     if (parsed) {
-      state.activePipeline = parsed.activePipeline ?? state.activePipeline;
-      state.activeAgeFilter = parsed.activeAgeFilter ?? state.activeAgeFilter;
-      state.activeSort = parsed.activeSort ?? state.activeSort;
+      // Okända värden (gamla versioner) får inte krascha rubriken: fall tillbaka på standard.
+      if (pipelineViews.some((view) => view.id === parsed.activePipeline)) {
+        state.activePipeline = parsed.activePipeline;
+      }
+      if (ageFilters.some((filter) => filter.id === parsed.activeAgeFilter)) {
+        state.activeAgeFilter = parsed.activeAgeFilter;
+      }
+      if (sortOptions.some((option) => option.id === parsed.activeSort)) {
+        state.activeSort = parsed.activeSort;
+      }
+      if (typeof parsed.hideExpired === "boolean") {
+        state.hideExpired = parsed.hideExpired;
+      }
 
       const restoredTemplates = Array.isArray(parsed.activeTemplates)
         ? parsed.activeTemplates.filter((templateId) => templates.some((template) => template.id === templateId))
@@ -1086,11 +1183,15 @@ function loadStoredState() {
         categories.includes(item)
       );
       state.activeCategories = new Set(restoredCategories);
-      state.activeSources = new Set(parsed.activeSources ?? []);
+      const restoredSpecialties = (parsed.activeSpecialties ?? []).filter((item) =>
+        SPECIALTY_LABELS.includes(item)
+      );
+      state.activeSpecialties = new Set(restoredSpecialties);
+      state.activeSources = new Set(Array.isArray(parsed.activeSources) ? parsed.activeSources : []);
       state.selectedCommuteJobId = parsed.selectedCommuteJobId ?? "";
       state.commuteOrigin = parsed.commuteOrigin ?? "";
       state.commuteDestination = parsed.commuteDestination ?? "";
-      state.commuteDepartureAt = parsed.commuteDepartureAt ?? buildNextMondayEight();
+      state.commuteDepartureAt = resolveCommuteDeparture(parsed.commuteDepartureAt);
     }
 
     state.accounts = recovered.accounts;
@@ -1111,29 +1212,37 @@ function loadStoredState() {
 }
 
 function persistState() {
-  saveActiveAccountState();
-  localStorage.setItem(
-    storageKey,
-    JSON.stringify({
-      activeTemplates: Array.from(state.activeTemplates),
-      activePipeline: state.activePipeline,
-      activeAgeFilter: state.activeAgeFilter,
-      activeSort: state.activeSort,
-      activeCategories: Array.from(state.activeCategories),
-      activeSources: Array.from(state.activeSources),
-      accounts: state.accounts,
-      activeAccountId: state.activeAccountId,
-      activeAccountName: state.activeAccountName,
-      selectedCommuteJobId: state.selectedCommuteJobId,
-      commuteOrigin: state.commuteOrigin,
-      commuteDestination: state.commuteDestination,
-      commuteDepartureAt: state.commuteDepartureAt,
-    })
-  );
+  // Full lagringskvot eller privat läge i Safari kastar fel. Då ska knapparna ändå fungera,
+  // bara utan att valen sparas.
+  try {
+    saveActiveAccountState();
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        activeTemplates: Array.from(state.activeTemplates),
+        activePipeline: state.activePipeline,
+        activeAgeFilter: state.activeAgeFilter,
+        activeSort: state.activeSort,
+        activeCategories: Array.from(state.activeCategories),
+        activeSpecialties: Array.from(state.activeSpecialties),
+        activeSources: Array.from(state.activeSources),
+        hideExpired: state.hideExpired,
+        accounts: state.accounts,
+        activeAccountId: state.activeAccountId,
+        activeAccountName: state.activeAccountName,
+        selectedCommuteJobId: state.selectedCommuteJobId,
+        commuteOrigin: state.commuteOrigin,
+        commuteDestination: state.commuteDestination,
+        commuteDepartureAt: state.commuteDepartureAt,
+      })
+    );
+  } catch (error) {
+    console.warn("Kunde inte spara tillståndet i webbläsaren", error);
+  }
 }
 
-// Dubblettnyckeln. Allmanna titlar ("Lakare", "ST-lakare") ar inte samma jobb bara for att de heter lika:
-// korta titlar kraver samma ort, och riktigt korta aven samma arbetsgivare (annars halls annonsen for sig).
+// Dubblettnyckeln. Allmänna titlar ("Läkare", "ST-läkare") är inte samma jobb bara för att de heter lika:
+// korta titlar kräver samma ort, och riktigt korta även samma arbetsgivare (annars hålls annonsen för sig).
 function getDuplicateKey(job) {
   if (!job.duplicateHintKey) {
     return "";
@@ -1153,10 +1262,53 @@ function getDuplicateKey(job) {
   return `${job.duplicateHintKey}|${location}|${employer || job.link || job.id}`;
 }
 
-function getMergedGroupKey(job, duplicateCounts) {
-  const key = getDuplicateKey(job);
-  const duplicateCount = duplicateCounts.get(key) ?? 0;
+// Samma långa titel i två olika regioner är två jobb (t.ex. "Specialistläkare i allmänmedicin
+// sökes - långtidsuppdrag" på Gotland och i Karlstad). Har nyckeln jobb i flera kända regioner
+// delas den per region; jobb utan känd region behåller grundnyckeln.
+function buildDuplicateKeyMap(jobs) {
+  const keys = new Map();
+  const regionsByKey = new Map();
+
+  jobs.forEach((job) => {
+    const key = getDuplicateKey(job);
+    keys.set(job, key);
+    if (key && job.region) {
+      if (!regionsByKey.has(key)) {
+        regionsByKey.set(key, new Set());
+      }
+      regionsByKey.get(key).add(job.region);
+    }
+  });
+
+  jobs.forEach((job) => {
+    const key = keys.get(job);
+    if (key && job.region && (regionsByKey.get(key)?.size ?? 0) > 1) {
+      keys.set(job, `${key}|${normalizeLookup(job.region)}`);
+    }
+  });
+
+  return keys;
+}
+
+function getMergedGroupKey(job, duplicateKeys, duplicateCounts) {
+  const key = duplicateKeys.get(job) ?? "";
+  const duplicateCount = key ? duplicateCounts.get(key) ?? 0 : 0;
   return duplicateCount > 1 ? `duplicate:${key}` : `history:${job.historyKey || job.id}`;
+}
+
+// Status och bokmärken sparas per sammanslagen annons. Gruppens id byts när en dubblett dyker upp
+// eller försvinner, så varje annons har även alias (varje källannons historik-id) som följer med.
+function buildJobAliasIds(groupKey, groupJobs, duplicateKeys) {
+  const aliases = new Set([`group:${groupKey}`]);
+  groupJobs.forEach((job) => {
+    aliases.add(`group:history:${job.historyKey || job.id}`);
+    const duplicateKey = duplicateKeys.get(job);
+    if (duplicateKey) {
+      aliases.add(`group:duplicate:${duplicateKey}`);
+      aliases.add(`group:duplicate:${getDuplicateKey(job)}`);
+    }
+  });
+  return Array.from(aliases);
 }
 
 function buildSourceEntries(groupJobs) {
@@ -1181,6 +1333,7 @@ function buildSourceEntries(groupJobs) {
       detailSnippet: job.detailSnippet ?? "",
       employer: job.employer ?? "",
       startInfo: job.startInfo ?? "",
+      applicationDeadline: job.applicationDeadline ?? "",
       contacts: Array.isArray(job.contacts) ? job.contacts : [],
     };
   });
@@ -1283,7 +1436,7 @@ function pickBestLocation(groupJobs, sourceEntries) {
   return sourceEntries[0]?.location ?? groupJobs[0]?.location ?? "Okänd ort";
 }
 
-function buildMergedJob(groupKey, groupJobs) {
+function buildMergedJob(groupKey, groupJobs, duplicateKeys = new Map()) {
   const sourceEntries = buildSourceEntries(groupJobs);
   const primaryEntry = sourceEntries.find((entry) => entry.publicationDate) ?? sourceEntries[0] ?? null;
   const sourceIds = Array.from(new Set(sourceEntries.map((entry) => entry.sourceId)));
@@ -1319,25 +1472,39 @@ function buildMergedJob(groupKey, groupJobs) {
     sourceEntries.find((entry) => entry.startInfo)?.startInfo ??
     groupJobs.find((job) => job.startInfo)?.startInfo ??
     "";
+  const specialties = classifySpecialties({
+    primaryText: [primaryEntry?.title ?? groupJobs[0]?.title ?? "", roleLabel, roleSummary].join(" "),
+    fallbackText: groupJobs.map((job) => job.rawContext ?? "").join(" ").slice(0, 3000),
+  });
+  const applicationDeadline =
+    sourceEntries.find((entry) => entry.applicationDeadline)?.applicationDeadline ??
+    groupJobs.find((job) => job.applicationDeadline)?.applicationDeadline ??
+    "";
+
+  const region = groupJobs.find((job) => job.region)?.region ?? null;
+  const title = primaryEntry?.title ?? groupJobs[0]?.title ?? "Okänd annons";
 
   return {
     id: `group:${groupKey}`,
+    aliasIds: buildJobAliasIds(groupKey, groupJobs, duplicateKeys),
     groupKey,
-    title: primaryEntry?.title ?? groupJobs[0]?.title ?? "Okänd annons",
+    title,
     category,
     roleLabel,
     roleSummary,
+    specialties,
     location,
     employer,
     startInfo,
+    applicationDeadline,
     stockholmMatch: groupJobs.some((job) => job.stockholmMatch),
     uppsalaMatch: groupJobs.some((job) => job.uppsalaMatch),
-    region: groupJobs.find((job) => job.region)?.region ?? null,
+    region,
     sourceEntries,
     sourceIds,
     sourceNames,
     sourceName: sourceEntries.length === 1 ? primaryEntry?.sourceName ?? "Okänd källa" : `${sourceEntries.length} källor`,
-    link: primaryEntry?.link ?? "#",
+    link: safeUrl(primaryEntry?.link ?? "#"),
     oldestPublicationDate,
     latestPublicationDate,
     oldestPublicationLabel: primaryEntry?.publicationLabel ?? "Ej angivet",
@@ -1349,27 +1516,39 @@ function buildMergedJob(groupKey, groupJobs) {
     firstSeenSource:
       groupJobs.find((job) => job.firstSeenSource)?.firstSeenSource ?? sourceNames[0] ?? "Okänd källa",
     timesSeenAcrossRefreshes,
-    searchText: [
-      primaryEntry?.title ?? "",
-      location,
-      category,
-      roleLabel,
-      roleSummary,
-      employer,
-      startInfo,
-      ...sourceNames,
-      ...contacts.flatMap((contact) => [contact.name ?? "", contact.role ?? "", contact.email ?? ""]),
-    ]
-      .join(" ")
-      .toLowerCase(),
+    // Normaliserad (utan å/ä/ö-skillnader) så att "lakare" hittar "läkare".
+    searchText: normalizeLookup(
+      [
+        title,
+        location,
+        region ?? "",
+        category,
+        roleLabel,
+        roleSummary,
+        employer,
+        startInfo,
+        ...specialties,
+        ...sourceNames,
+        ...contacts.flatMap((contact) => [contact.name ?? "", contact.role ?? "", contact.email ?? ""]),
+      ].join(" ")
+    ),
   };
 }
 
+// Den sammanslagna listan beror bara på jobbdatan (och tidpunkten för senaste uppdatering).
+// Den byggdes tidigare om ~8 gånger per rendering, alltså vid varje tangenttryck i sökfältet.
+let groupedJobsCache = { jobs: null, lastUpdated: undefined, value: [] };
+
 function getGroupedJobs() {
+  if (groupedJobsCache.jobs === state.jobs && groupedJobsCache.lastUpdated === state.lastUpdated) {
+    return groupedJobsCache.value;
+  }
+
+  const duplicateKeys = buildDuplicateKeyMap(state.jobs);
   const duplicateCounts = new Map();
 
   state.jobs.forEach((job) => {
-    const key = getDuplicateKey(job);
+    const key = duplicateKeys.get(job);
     if (!key) {
       return;
     }
@@ -1380,7 +1559,7 @@ function getGroupedJobs() {
   const groupedJobs = new Map();
 
   state.jobs.forEach((job) => {
-    const groupKey = getMergedGroupKey(job, duplicateCounts);
+    const groupKey = getMergedGroupKey(job, duplicateKeys, duplicateCounts);
     if (!groupedJobs.has(groupKey)) {
       groupedJobs.set(groupKey, []);
     }
@@ -1388,8 +1567,8 @@ function getGroupedJobs() {
     groupedJobs.get(groupKey).push(job);
   });
 
-  return Array.from(groupedJobs.entries())
-    .map(([groupKey, groupJobs]) => buildMergedJob(groupKey, groupJobs))
+  const value = Array.from(groupedJobs.entries())
+    .map(([groupKey, groupJobs]) => buildMergedJob(groupKey, groupJobs, duplicateKeys))
     .filter((job) => {
       const combinedSignals = [
         job.title,
@@ -1406,10 +1585,51 @@ function getGroupedJobs() {
 
       return !containsExcludedNonDoctorSignals(combinedSignals);
     });
+
+  groupedJobsCache = { jobs: state.jobs, lastUpdated: state.lastUpdated, value };
+  return value;
 }
 
-function getPipelineStatus(jobId) {
-  return state.statuses[jobId] ?? "active";
+function getJobAliasIds(job) {
+  return job?.aliasIds?.length ? job.aliasIds : [job?.id].filter(Boolean);
+}
+
+function getPipelineStatus(job) {
+  if (typeof job === "string") {
+    return state.statuses[job] ?? "active";
+  }
+
+  for (const aliasId of [job.id, ...getJobAliasIds(job)]) {
+    if (state.statuses[aliasId]) {
+      return state.statuses[aliasId];
+    }
+  }
+
+  return "active";
+}
+
+function setPipelineStatus(job, statusId) {
+  getJobAliasIds(job).forEach((aliasId) => {
+    if (statusId === "active") {
+      delete state.statuses[aliasId];
+    } else {
+      state.statuses[aliasId] = statusId;
+    }
+  });
+}
+
+function isJobBookmarked(job) {
+  return getJobAliasIds(job).some((aliasId) => state.bookmarks.has(aliasId));
+}
+
+function setJobBookmarked(job, bookmarked) {
+  getJobAliasIds(job).forEach((aliasId) => {
+    if (bookmarked) {
+      state.bookmarks.add(aliasId);
+    } else {
+      state.bookmarks.delete(aliasId);
+    }
+  });
 }
 
 function matchesTemplate(job) {
@@ -1427,25 +1647,46 @@ function matchesTemplate(job) {
 }
 
 function matchesPipeline(job) {
-  const status = getPipelineStatus(job.id);
+  const status = getPipelineStatus(job);
 
   if (state.activePipeline === "all") {
     return status === "active";
   }
 
   if (state.activePipeline === "bookmarks") {
-    return state.bookmarks.has(job.id);
+    return isJobBookmarked(job);
   }
 
   return status === state.activePipeline;
 }
 
+// Varje ord i sökningen måste finnas någonstans i annonsen, så "BT Stockholm" fungerar.
+function getSearchTokens() {
+  return normalizeLookup(state.searchQuery).split(" ").filter(Boolean);
+}
+
 function matchesSearch(job) {
-  if (!state.searchQuery) {
+  const tokens = getSearchTokens();
+  if (!tokens.length) {
     return true;
   }
 
-  return job.searchText.includes(state.searchQuery.toLowerCase());
+  return tokens.every((token) => job.searchText.includes(token));
+}
+
+function matchesCategoryFilter(job) {
+  return state.activeCategories.size === 0 || state.activeCategories.has(job.category);
+}
+
+function matchesSpecialtyFilter(job) {
+  return (
+    state.activeSpecialties.size === 0 ||
+    job.specialties.some((specialty) => state.activeSpecialties.has(specialty))
+  );
+}
+
+function matchesDeadlineFilter(job) {
+  return !state.hideExpired || !isDeadlinePassed(job.applicationDeadline);
 }
 
 function matchesSourceFilter(job) {
@@ -1495,7 +1736,14 @@ function compareJobsForSort(left, right) {
     return left.title.localeCompare(right.title, "sv");
   }
 
-  if (state.activeSort === "latest") {
+  if (state.activeSort === "deadline") {
+    // Närmast sista ansökningsdag först; annonser utan datum hamnar sist.
+    const leftDeadline = parseDeadline(left.applicationDeadline) || "9999-12-31";
+    const rightDeadline = parseDeadline(right.applicationDeadline) || "9999-12-31";
+    if (leftDeadline !== rightDeadline) {
+      return leftDeadline < rightDeadline ? -1 : 1;
+    }
+  } else if (state.activeSort === "latest") {
     const leftDate = left.latestPublicationDate?.getTime() ?? Number.NEGATIVE_INFINITY;
     const rightDate = right.latestPublicationDate?.getTime() ?? Number.NEGATIVE_INFINITY;
     if (leftDate !== rightDate) {
@@ -1520,11 +1768,13 @@ function getFilteredJobs() {
   return getGroupedJobs()
     .filter(
       (job) =>
-        (state.activeCategories.size === 0 || state.activeCategories.has(job.category)) &&
+        matchesCategoryFilter(job) &&
+        matchesSpecialtyFilter(job) &&
         matchesTemplate(job) &&
         matchesPipeline(job) &&
         matchesSearch(job) &&
         matchesAgeFilter(job) &&
+        matchesDeadlineFilter(job) &&
         matchesSourceFilter(job)
     )
     .sort(compareJobsForSort);
@@ -1541,7 +1791,7 @@ function getStatusCounts() {
   };
 
   getGroupedJobs().forEach((job) => {
-    const status = getPipelineStatus(job.id);
+    const status = getPipelineStatus(job);
 
     if (status === "active") {
       counts.active += 1;
@@ -1563,7 +1813,7 @@ function getStatusCounts() {
       counts.not_interested += 1;
     }
 
-    if (state.bookmarks.has(job.id)) {
+    if (isJobBookmarked(job)) {
       counts.bookmarks += 1;
     }
   });
@@ -1571,28 +1821,45 @@ function getStatusCounts() {
   return counts;
 }
 
+// Siffrorna på filterknapparna räknas med alla andra filter aktiva, men inte filtret själv,
+// så att "Kardiologi 12" betyder att ett klick ger 12 träffar.
+function matchesBaseFilters(job) {
+  return (
+    matchesTemplate(job) &&
+    matchesSearch(job) &&
+    matchesAgeFilter(job) &&
+    matchesDeadlineFilter(job)
+  );
+}
+
 function getJobsForCounts() {
   return getGroupedJobs().filter(
-    (job) =>
-      matchesTemplate(job) &&
-      matchesSearch(job) &&
-      matchesAgeFilter(job) &&
-      matchesSourceFilter(job)
+    (job) => matchesBaseFilters(job) && matchesSourceFilter(job) && matchesSpecialtyFilter(job)
+  );
+}
+
+function getJobsForSpecialtyCounts() {
+  return getGroupedJobs().filter(
+    (job) => matchesBaseFilters(job) && matchesSourceFilter(job) && matchesCategoryFilter(job)
   );
 }
 
 function getJobsForSourceCounts() {
   return getGroupedJobs().filter(
-    (job) => matchesTemplate(job) && matchesSearch(job) && matchesAgeFilter(job)
+    (job) => matchesBaseFilters(job) && matchesCategoryFilter(job) && matchesSpecialtyFilter(job)
   );
 }
 
 function countByCategory() {
   const counts = Object.fromEntries(categories.map((category) => [category, 0]));
   getJobsForCounts().forEach((job) => {
-    counts[job.category] += 1;
+    counts[job.category] = (counts[job.category] ?? 0) + 1;
   });
   return counts;
+}
+
+function countExpiredJobs() {
+  return getGroupedJobs().filter((job) => isDeadlinePassed(job.applicationDeadline)).length;
 }
 
 function countBySource() {
@@ -1614,6 +1881,7 @@ function renderTemplates() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `template-button ${state.activeTemplates.has(template.id) ? "is-active" : ""}`;
+    button.setAttribute("aria-pressed", state.activeTemplates.has(template.id) ? "true" : "false");
     button.textContent = template.label;
     button.title = template.description;
     button.addEventListener("click", () => {
@@ -1646,13 +1914,48 @@ function renderPipelineTabs() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `pipeline-tab ${state.activePipeline === view.id ? "is-active" : ""}`;
-    button.innerHTML = `<span>${view.label}</span><strong>${countMap[view.id] ?? 0}</strong>`;
+    button.setAttribute("aria-pressed", state.activePipeline === view.id ? "true" : "false");
+    button.innerHTML = `<span>${escapeHtml(view.label)}</span><strong>${countMap[view.id] ?? 0}</strong>`;
     button.addEventListener("click", () => {
       state.activePipeline = view.id;
       persistState();
       render();
     });
     elements.pipelineTabs.append(button);
+  });
+}
+
+function renderSpecialtyFilters() {
+  if (!elements.specialtyFilters) {
+    return;
+  }
+
+  const counts = {};
+  getJobsForSpecialtyCounts().forEach((job) => {
+    job.specialties.forEach((label) => {
+      counts[label] = (counts[label] ?? 0) + 1;
+    });
+  });
+
+  elements.specialtyFilters.innerHTML = "";
+
+  SPECIALTY_LABELS.forEach((label) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `category-pill specialty-pill ${state.activeSpecialties.has(label) ? "is-active" : ""}`;
+    button.setAttribute("aria-pressed", state.activeSpecialties.has(label) ? "true" : "false");
+    button.innerHTML = `<span>${escapeHtml(label)}</span><strong>${counts[label] ?? 0}</strong>`;
+    button.addEventListener("click", () => {
+      if (state.activeSpecialties.has(label)) {
+        state.activeSpecialties.delete(label);
+      } else {
+        state.activeSpecialties.add(label);
+      }
+
+      persistState();
+      render();
+    });
+    elements.specialtyFilters.append(button);
   });
 }
 
@@ -1664,7 +1967,8 @@ function renderCategoryFilters() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `category-pill ${state.activeCategories.has(category) ? "is-active" : ""}`;
-    button.innerHTML = `<span>${category}</span><strong>${counts[category] ?? 0}</strong>`;
+    button.setAttribute("aria-pressed", state.activeCategories.has(category) ? "true" : "false");
+    button.innerHTML = `<span>${escapeHtml(category)}</span><strong>${counts[category] ?? 0}</strong>`;
     button.addEventListener("click", () => {
       if (state.activeCategories.has(category)) {
         state.activeCategories.delete(category);
@@ -1686,6 +1990,7 @@ function renderAgeFilters() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `category-pill ${state.activeAgeFilter === filter.id ? "is-active" : ""}`;
+    button.setAttribute("aria-pressed", state.activeAgeFilter === filter.id ? "true" : "false");
     button.textContent = filter.label;
     button.addEventListener("click", () => {
       state.activeAgeFilter = filter.id;
@@ -1694,6 +1999,21 @@ function renderAgeFilters() {
     });
     elements.ageFilters.append(button);
   });
+
+  // Annonser vars sista ansökningsdag har passerat döljs som standard.
+  const expiredCount = countExpiredJobs();
+  const expiredButton = document.createElement("button");
+  expiredButton.type = "button";
+  expiredButton.className = `category-pill expired-toggle ${state.hideExpired ? "is-active" : ""}`;
+  expiredButton.setAttribute("aria-pressed", state.hideExpired ? "true" : "false");
+  expiredButton.title = "Döljer annonser där sista ansökningsdag redan har passerat.";
+  expiredButton.innerHTML = `<span>Dölj passerad sista dag</span><strong>${expiredCount}</strong>`;
+  expiredButton.addEventListener("click", () => {
+    state.hideExpired = !state.hideExpired;
+    persistState();
+    render();
+  });
+  elements.ageFilters.append(expiredButton);
 }
 
 function renderSourceList() {
@@ -1705,13 +2025,15 @@ function renderSourceList() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `source-item ${isVisible ? "is-active" : ""}`;
+    button.setAttribute("aria-pressed", isVisible ? "true" : "false");
     button.dataset.status = source.status;
+    // Siffran är träffar med nuvarande filter; texten är vad källan gav vid senaste hämtningen.
     button.innerHTML = `
       <div class="source-item-top">
-        <strong>${source.name}</strong>
-        <span>${sourceCounts[source.id] ?? source.count ?? 0}</span>
+        <strong>${escapeHtml(source.name)}</strong>
+        <span title="Träffar med nuvarande filter">${sourceCounts[source.id] ?? 0}</span>
       </div>
-      <p>${source.message}</p>
+      <p>${escapeHtml(source.message)}</p>
     `;
 
     button.addEventListener("click", () => {
@@ -1727,14 +2049,6 @@ function renderSourceList() {
 
     elements.sourceList.append(button);
   });
-
-  const footer = document.createElement("a");
-  footer.className = "source-footer-link";
-  footer.href = actionsUrl;
-  footer.target = "_blank";
-  footer.rel = "noreferrer";
-  footer.textContent = "Öppna GitHub Actions för schemalagda uppdateringar";
-  elements.sourceList.append(footer);
 }
 
 function renderNotificationButtons(container, items, activeValues, className, onToggle) {
@@ -1832,7 +2146,7 @@ async function syncNotificationSettings({ sendWelcome = true } = {}) {
 
   try {
     if (!hasBackendApi()) {
-      throw new Error("GitHub Pages är statisk");
+      throw new Error("Statisk version utan backend");
     }
 
     const response = await fetch("./api/subscriptions", {
@@ -1872,7 +2186,7 @@ async function syncNotificationSettings({ sendWelcome = true } = {}) {
       syncMode: "local",
       syncedAt: null,
       statusMessage: account.notificationSettings.enabled
-        ? "Inställningen är sparad på kontot här i webbläsaren. For riktiga utskick behövs server/API eftersom GitHub Pages är statisk."
+        ? "Inställningen är sparad på kontot här i webbläsaren. Riktiga mailutskick kräver servern, och den här versionen av sidan saknar server."
         : "Prenumerationen är sparad lokalt, men inga mail skickas just nu.",
     });
   }
@@ -1914,7 +2228,7 @@ async function sendNotificationTestEmail() {
 
   try {
     if (!hasBackendApi()) {
-      throw new Error("GitHub Pages är statisk");
+      throw new Error("Statisk version utan backend");
     }
 
     const response = await fetch("./api/subscriptions/test", {
@@ -1950,7 +2264,7 @@ async function sendNotificationTestEmail() {
       ...notificationSettings,
       email: notificationEmail,
       statusMessage:
-        "Testmejl kräver lokal server eller annan backend med e-postkonfiguration. Pa GitHub Pages sparas valet bara lokalt.",
+        "Testmejl kräver lokal server eller annan backend med e-postkonfiguration. I statisk version sparas valet bara lokalt.",
     });
   }
 
@@ -1969,7 +2283,7 @@ async function disconnectNotificationEmail() {
 
   try {
     if (!hasBackendApi()) {
-      throw new Error("GitHub Pages är statisk");
+      throw new Error("Statisk version utan backend");
     }
 
     if (notificationEmail || state.activeAccountId) {
@@ -1986,7 +2300,7 @@ async function disconnectNotificationEmail() {
       });
     }
   } catch {
-    // Lokalt rensar vi ändå panelen även om GitHub Pages inte kan prata med backend.
+    // Lokalt rensar vi ändå panelen även om statisk version inte kan prata med backend.
   }
 
   account.notificationSettings = normalizeNotificationSettings({
@@ -2121,8 +2435,7 @@ function ensureNotificationControls() {
 function applyPanelCopyTweaks() {
   ensureNotificationControls();
 
-  const accountShell = elements.accountInput?.closest(".account-shell");
-  const accountPanelDescription = accountShell?.previousElementSibling?.querySelector("p");
+  const accountPanelDescription = elements.accountInput?.closest(".panel")?.querySelector(".panel-head p");
   const accountLabel = document.querySelector('label[for="accountInput"]');
   const templatePanelDescription = elements.templateButtons?.closest(".panel")?.querySelector(".panel-head p");
   const categoryPanelDescription = elements.categoryFilters?.closest(".panel")?.querySelector(".panel-head p");
@@ -2154,7 +2467,8 @@ function applyPanelCopyTweaks() {
 function renderAccountPanel() {
   applyPanelCopyTweaks();
 
-  if (elements.accountInput) {
+  // Skriv inte över fält som användaren håller på att fylla i (t.ex. vid den automatiska uppdateringen).
+  if (elements.accountInput && document.activeElement !== elements.accountInput) {
     elements.accountInput.value = state.activeAccountName;
   }
 
@@ -2181,7 +2495,9 @@ function renderAccountPanel() {
   const notificationsAvailable = isSignedIn();
 
   if (elements.notificationEmailInput) {
-    elements.notificationEmailInput.value = notificationEmail;
+    if (document.activeElement !== elements.notificationEmailInput) {
+      elements.notificationEmailInput.value = notificationEmail;
+    }
     elements.notificationEmailInput.disabled = !notificationsAvailable;
   }
 
@@ -2275,11 +2591,9 @@ function renderAccountPanel() {
       const rightTime = toDate(right[1]?.lastUsedAt)?.getTime() ?? 0;
       return rightTime - leftTime;
     })
+    .filter(([accountId]) => !isVipAccount(accountId))
     .slice(0, 6)
     .forEach(([accountId, account]) => {
-      if (isVipAccount(accountId)) {
-        return;
-      }
       const button = document.createElement("button");
       button.type = "button";
       button.className = `account-preset ${state.activeAccountId === accountId ? "is-active" : ""}`;
@@ -2294,20 +2608,14 @@ function renderAccountPanel() {
 }
 
 function renderSummary() {
-  const groupedJobs = getGroupedJobs();
-  const statusCounts = getStatusCounts();
+  // Siffrorna räknar inte annonser vars sista ansökningsdag passerat (när de är dolda).
+  const groupedJobs = getGroupedJobs().filter(matchesDeadlineFilter);
   const summaryItems = [
-    ["Live annonser", groupedJobs.length],
     ["Stockholm", groupedJobs.filter((job) => job.stockholmMatch).length],
     ["Uppsala", groupedJobs.filter((job) => job.uppsalaMatch).length],
     ["Övriga Sverige", groupedJobs.filter((job) => !job.stockholmMatch && !job.uppsalaMatch).length],
     ["Regioner med jobb", new Set(groupedJobs.map((job) => job.region).filter(Boolean)).size],
-    ["Sammanslagna dubletter", groupedJobs.filter((job) => job.isDuplicate).length],
-    ["Bokmärken", statusCounts.bookmarks],
-    ["Sökt", statusCounts.applied],
-    ["Intervju", statusCounts.interview],
-    ["Avböjt", statusCounts.rejected],
-    ["Ej intressant", statusCounts.not_interested],
+    ["Sammanslagna dubbletter", groupedJobs.filter((job) => job.isDuplicate).length],
   ];
 
   elements.summaryGrid.innerHTML = "";
@@ -2315,13 +2623,14 @@ function renderSummary() {
   summaryItems.forEach(([label, value]) => {
     const card = document.createElement("article");
     card.className = "summary-card";
-    card.innerHTML = `<span>${label}</span><strong>${value}</strong>`;
+    card.innerHTML = `<span>${label}</span><strong>${Number(value).toLocaleString("sv-SE")}</strong>`;
     elements.summaryGrid.append(card);
   });
 
-  elements.heroLiveCount.textContent = `${groupedJobs.length} annonser`;
-  elements.heroSourceCount.textContent = `${state.stats.sourceCount ?? 0} källor`;
-  elements.heroNextRefresh.textContent = formatTimestamp(state.nextScheduledRefreshAt);
+  elements.heroLiveCount.textContent = groupedJobs.length.toLocaleString("sv-SE");
+  elements.heroSourceCount.textContent = Number(state.stats.sourceCount ?? 0).toLocaleString("sv-SE");
+  const nextRefresh = getNextRefreshDate();
+  elements.heroNextRefresh.textContent = nextRefresh ? formatTimestamp(nextRefresh) : "Ej schemalagd";
 }
 
 function createContactCard(contact) {
@@ -2411,13 +2720,13 @@ function buildFallbackCommuteResults(origin, destination) {
       id: "bus",
       label: "Buss",
       pill: "Kollektivt",
-      note: "Google Maps öppnas i kollektivtrafikläge. Buss och övriga byten räknas dar.",
+      note: "Google Maps öppnas i kollektivtrafikläge. Buss och övriga byten räknas där.",
     },
     {
       id: "rail",
       label: "Tåg",
       pill: "Kollektivt",
-      note: "Google Maps öppnas i kollektivtrafikläge. Tåg och övriga byten räknas dar.",
+      note: "Google Maps öppnas i kollektivtrafikläge. Tåg och övriga byten räknas där.",
     },
     {
       id: "bicycling",
@@ -2431,7 +2740,7 @@ function buildFallbackCommuteResults(origin, destination) {
     id: definition.id,
     label: definition.label,
     pill: definition.pill,
-    durationText: "Beraknas i Google Maps",
+    durationText: "Beräknas i Google Maps",
     distanceText: "Öppna länk för exakt restid",
     note: definition.note,
     link: buildGoogleMapsLink({
@@ -2446,31 +2755,32 @@ function buildFallbackCommuteResults(origin, destination) {
 function createCommuteResultCard(result) {
   const card = document.createElement("article");
   card.className = "commute-result-card";
+  const visualWidth = Math.min(100, Math.max(0, Number(result.visualWidth) || 34));
   card.innerHTML = `
     <div class="commute-result-head">
-      <strong>${result.label}</strong>
-      <span class="commute-mode-pill">${result.pill}</span>
+      <strong>${escapeHtml(result.label)}</strong>
+      <span class="commute-mode-pill">${escapeHtml(result.pill)}</span>
     </div>
     <div class="commute-result-stats">
       <div class="commute-stat">
         <span>Restid</span>
-        <strong>${result.durationText}</strong>
+        <strong>${escapeHtml(result.durationText)}</strong>
       </div>
       <div class="commute-stat">
         <span>Distans</span>
-        <strong>${result.distanceText}</strong>
+        <strong>${escapeHtml(result.distanceText)}</strong>
       </div>
     </div>
-    <div class="commute-visual"><span style="width: ${result.visualWidth ?? 34}%"></span></div>
-    <p>${result.note}</p>
+    <div class="commute-visual"><span style="width: ${visualWidth}%"></span></div>
+    <p>${escapeHtml(result.note)}</p>
   `;
 
   const link = document.createElement("a");
   link.className = "job-link";
-  link.href = result.link;
+  link.href = safeUrl(result.link);
   link.target = "_blank";
   link.rel = "noreferrer";
-  link.textContent = "Oppna i Google Maps";
+  link.textContent = "Öppna i Google Maps";
   card.append(link);
 
   return card;
@@ -2493,7 +2803,7 @@ function renderCommutePanel() {
     elements.commuteDestinationInput.value = state.commuteDestination;
   }
 
-  if (elements.commuteDepartureInput) {
+  if (elements.commuteDepartureInput && document.activeElement !== elements.commuteDepartureInput) {
     elements.commuteDepartureInput.value = state.commuteDepartureAt || buildNextMondayEight();
   }
 
@@ -2535,24 +2845,22 @@ function setSelectedCommuteJob(job, { scrollIntoView = false } = {}) {
 
 function createStatusButton(job, statusId, label) {
   const button = document.createElement("button");
+  const isCurrent = getPipelineStatus(job) === statusId;
   button.type = "button";
-  button.className = `status-chip ${getPipelineStatus(job.id) === statusId ? "is-status-active" : ""}`;
+  button.className = `status-chip ${isCurrent ? "is-status-active" : ""}`;
+  button.setAttribute("aria-pressed", isCurrent ? "true" : "false");
   button.dataset.status = statusId;
   button.textContent = label;
   button.disabled = !isSignedIn();
   button.title = isSignedIn()
     ? `${label} sparas i kontot ${state.activeAccountName}`
-    : "Logga in med ett kontonamn för att spara status.";
+    : "Logga in med din e-postadress för att spara status.";
   button.addEventListener("click", () => {
     if (!isSignedIn()) {
       return;
     }
 
-    state.statuses[job.id] = statusId;
-    if (statusId === "active") {
-      delete state.statuses[job.id];
-    }
-
+    setPipelineStatus(job, statusId);
     persistState();
     render();
   });
@@ -2560,11 +2868,31 @@ function createStatusButton(job, statusId, label) {
   return button;
 }
 
+// Arbetsförmedlingen skickar ofta arbetsgivaren i VERSALER ("VÄSTRA GÖTALANDSREGIONEN"), som
+// är svårläst och bryts mitt i ordet i smala rutor. Visas med stor begynnelsebokstav; korta
+// ord som AB och SÖS lämnas som de är.
+function formatEmployerName(value = "") {
+  const text = String(value ?? "").trim();
+  if (!text || text !== text.toLocaleUpperCase("sv-SE") || !/\p{L}{4,}/u.test(text)) {
+    return text;
+  }
+
+  return text
+    .split(/(\s+|-)/)
+    .map((part) =>
+      part.length > 3 && /\p{L}/u.test(part)
+        ? part.charAt(0) + part.slice(1).toLocaleLowerCase("sv-SE")
+        : part
+    )
+    .join("");
+}
+
 function createJobCard(job) {
   const fragment = elements.jobCardTemplate.content.cloneNode(true);
   const card = fragment.querySelector(".job-card");
   const bookmarkButton = fragment.querySelector(".bookmark-button");
   const category = fragment.querySelector(".job-category");
+  const specialty = fragment.querySelector(".job-specialty");
   const title = fragment.querySelector(".job-title");
   const location = fragment.querySelector(".job-location");
   const employer = fragment.querySelector(".job-employer");
@@ -2572,6 +2900,7 @@ function createJobCard(job) {
   const published = fragment.querySelector(".job-published");
   const seekingRole = fragment.querySelector(".job-seeking-role");
   const startInfo = fragment.querySelector(".job-start-info");
+  const deadline = fragment.querySelector(".job-deadline");
   const link = fragment.querySelector(".job-link");
   const linkCount = fragment.querySelector(".job-link-count");
   const linksList = fragment.querySelector(".job-links-list");
@@ -2586,64 +2915,112 @@ function createJobCard(job) {
   }
 
   category.textContent = job.category;
-  title.innerHTML = `<a class="job-title-link" href="${job.link}" target="_blank" rel="noreferrer">${job.title}</a>`;
+  if (specialty) {
+    const knownSpecialties = (job.specialties ?? []).filter((label) => label !== UNKNOWN_SPECIALTY);
+    specialty.textContent = knownSpecialties.join(" · ");
+    specialty.hidden = knownSpecialties.length === 0;
+  }
+
+  // Titel och länkar byggs som element (inte innerHTML) eftersom texten kommer från skrapade sidor.
+  const titleLink = document.createElement("a");
+  titleLink.className = "job-title-link";
+  titleLink.href = safeUrl(job.link);
+  titleLink.target = "_blank";
+  titleLink.rel = "noreferrer";
+  titleLink.textContent = job.title;
+  title.replaceChildren(titleLink);
+
   roleSummary.textContent = job.roleSummary;
+  // Sammanfattningen är ofta bara titeln en gång till; då visas den inte.
+  roleSummary.hidden = normalizeLookup(job.roleSummary) === normalizeLookup(job.title);
   location.textContent = job.location;
-  employer.textContent = job.employer || "Ej angivet";
+  employer.textContent = formatEmployerName(job.employer) || "Ej angivet";
   source.textContent =
     job.sourceEntries.length === 1 ? job.sourceEntries[0].sourceName : `${job.sourceEntries.length} källor`;
-  published.textContent = job.oldestPublicationLabel;
+  published.textContent = job.oldestPublicationLabel.replace(/^Publicerad\s+/, "");
   seekingRole.textContent = job.roleLabel;
+  const seekingRow = seekingRole.closest(".job-seeking-row");
+  if (seekingRow) {
+    seekingRow.hidden = !job.roleLabel || normalizeLookup(job.roleLabel) === normalizeLookup(job.category);
+  }
   startInfo.textContent = job.startInfo || "Ej angivet";
-  link.href = job.link;
-  link.textContent = "Öppna första träffen";
+
+  const deadlineDate = parseDeadline(job.applicationDeadline);
+  const daysLeft = daysUntilDeadline(deadlineDate);
+  if (!deadlineDate) {
+    deadline.textContent = "Ej angiven";
+  } else if (daysLeft < 0) {
+    deadline.textContent = `${deadlineDate} (passerad)`;
+    deadline.classList.add("is-expired");
+  } else if (daysLeft === 0) {
+    deadline.textContent = `${deadlineDate} (i dag)`;
+    deadline.classList.add("is-soon");
+  } else if (daysLeft <= 7) {
+    deadline.textContent = `${deadlineDate} (om ${daysLeft} ${daysLeft === 1 ? "dag" : "dagar"})`;
+    deadline.classList.add("is-soon");
+  } else {
+    deadline.textContent = deadlineDate;
+  }
+
+  link.href = safeUrl(job.link);
+  link.replaceChildren(
+    document.createTextNode(job.sourceEntries.length > 1 ? "Öppna första träffen" : "Öppna annonsen"),
+    createIcon("external")
+  );
   linkCount.textContent = `${job.sourceEntries.length} länk${job.sourceEntries.length === 1 ? "" : "ar"}`;
   contactCount.textContent = `${job.contacts.length} kontakt${job.contacts.length === 1 ? "" : "er"}`;
 
   job.sourceEntries.forEach((entry, index) => {
     const sourceLink = document.createElement("a");
     sourceLink.className = "job-source-link-row";
-    sourceLink.href = entry.link;
+    sourceLink.href = safeUrl(entry.link);
     sourceLink.target = "_blank";
     sourceLink.rel = "noreferrer";
     sourceLink.innerHTML = `
       <span class="job-source-link-index">${index + 1}</span>
       <div class="job-source-link-copy">
-        <strong>${entry.sourceName}</strong>
-        <span>${entry.publicationLabel}</span>
+        <strong>${escapeHtml(entry.sourceName)}</strong>
+        <span>${escapeHtml(entry.publicationLabel)}</span>
       </div>
-      <span class="job-source-link-open">Öppna</span>
+      <span class="job-source-link-open">Öppna <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-external"></use></svg></span>
     `;
     linksList.append(sourceLink);
   });
 
-  const isBookmarked = state.bookmarks.has(job.id);
-  bookmarkButton.textContent = !isSignedIn() ? "Logga in för att spara" : isBookmarked ? "Sparad" : "Spara";
+  // Med en enda källa säger länkpanelen inget nytt (länken finns redan i rutnätet ovan).
+  const linksPanel = fragment.querySelector(".job-links-panel");
+  if (linksPanel) {
+    linksPanel.hidden = job.sourceEntries.length < 2;
+  }
+
+  const isBookmarked = isJobBookmarked(job);
+  const bookmarkLabel = document.createElement("span");
+  bookmarkLabel.textContent = isBookmarked ? "Sparad" : "Spara";
+  bookmarkButton.replaceChildren(createIcon("bookmark"), bookmarkLabel);
   bookmarkButton.classList.toggle("is-bookmarked", isBookmarked);
-  bookmarkButton.disabled = !isSignedIn();
+  bookmarkButton.setAttribute("aria-pressed", isBookmarked ? "true" : "false");
+  bookmarkButton.title = isSignedIn()
+    ? isBookmarked
+      ? "Ta bort från sparade annonser"
+      : "Spara annonsen i ditt konto"
+    : "Logga in för att spara annonser";
   bookmarkButton.addEventListener("click", () => {
     if (!isSignedIn()) {
+      openAccountPanel("Logga in med din e-postadress för att spara annonser.");
       return;
     }
 
-    if (state.bookmarks.has(job.id)) {
-      state.bookmarks.delete(job.id);
-    } else {
-      state.bookmarks.add(job.id);
-    }
-
+    setJobBookmarked(job, !isJobBookmarked(job));
     persistState();
     render();
   });
 
+  // Kontaktpanelen visas bara när det finns kontakter, så korten blir kortare (särskilt på mobil).
+  const contactsPanel = fragment.querySelector(".job-contacts-panel");
   if (job.contacts.length) {
     job.contacts.forEach((contact) => contactsList.append(createContactCard(contact)));
-  } else {
-    const empty = document.createElement("p");
-    empty.className = "job-contact-empty";
-    empty.textContent =
-      "Ingen chef eller kontaktperson kunde utläsas från annonsen eller närliggande kontaktsidor ännu.";
-    contactsList.append(empty);
+  } else if (contactsPanel) {
+    contactsPanel.hidden = true;
   }
 
   if (job.isDuplicate) {
@@ -2669,8 +3046,10 @@ function createJobCard(job) {
 
   const commuteButton = document.createElement("button");
   commuteButton.type = "button";
-  commuteButton.className = "ghost-button";
-  commuteButton.textContent = "Pendla hit";
+  commuteButton.className = "ghost-button commute-button";
+  const commuteLabel = document.createElement("span");
+  commuteLabel.textContent = "Pendla hit";
+  commuteButton.append(createIcon("route"), commuteLabel);
   commuteButton.addEventListener("click", () => {
     setSelectedCommuteJob(job, { scrollIntoView: true });
   });
@@ -2688,18 +3067,23 @@ function createJobCard(job) {
 }
 
 function updateBoardHeading(filteredJobs) {
-  const currentPipeline = pipelineViews.find((view) => view.id === state.activePipeline);
-  const currentSort = sortOptions.find((option) => option.id === state.activeSort);
+  const currentPipeline = pipelineViews.find((view) => view.id === state.activePipeline) ?? pipelineViews[0];
+  const currentSort = sortOptions.find((option) => option.id === state.activeSort) ?? sortOptions[0];
   const selectedTemplates = templates.filter((template) => state.activeTemplates.has(template.id));
   const templateLabel = selectedTemplates.length
     ? selectedTemplates.map((template) => template.label).join(" + ")
     : "Alla områden";
 
   elements.boardTitle.textContent = `${currentPipeline.label} · ${templateLabel}`;
-  elements.boardSubTitle.textContent = `${filteredJobs.length} sammanslagna annonser efter filter. Sortering: ${currentSort.label.toLowerCase()}, med publiceringsdatum prioriterat när det finns. Rollen bedöms från annonsens titel och brödtext, och endast läkarjobb visas.`;
+  const hiddenExpired = state.hideExpired ? countExpiredJobs() : 0;
+  const expiredNote = hiddenExpired
+    ? ` ${hiddenExpired} annonser med passerad sista ansökningsdag är dolda (se Tidsfilter).`
+    : "";
+  elements.boardSubTitle.textContent = `${filteredJobs.length} ${filteredJobs.length === 1 ? "annons" : "annonser"} efter filter, sorterade på ${currentSort.label.toLowerCase()}.${expiredNote}`;
 }
 
-const JOB_PAGE_SIZE = 12;
+// På mobil visas färre kort per kategori från början (varje kort är en hel skärmhöjd).
+const JOB_PAGE_SIZE = window.matchMedia("(max-width: 760px)").matches ? 6 : 12;
 const visibleJobsPerCategory = new Map();
 
 function renderBoards() {
@@ -2708,11 +3092,11 @@ function renderBoards() {
   elements.categoryBoards.innerHTML = "";
 
   if (!filteredJobs.length) {
-    elements.categoryBoards.innerHTML = `
-      <div class="empty-state">
-        Inga jobb matchar dina val just nu. Testa att byta mall, källa eller pipeline.
-      </div>
-    `;
+    const searchHint = state.searchQuery ? ` Ingen annons innehåller alla orden i "${state.searchQuery}".` : "";
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = `Inga jobb matchar dina val just nu.${searchHint} Testa att byta mall, källa eller pipeline, eller tryck på Rensa filter.`;
+    elements.categoryBoards.replaceChildren(empty);
     return;
   }
 
@@ -2728,11 +3112,8 @@ function renderBoards() {
     const header = document.createElement("header");
     header.className = "category-section-head";
     header.innerHTML = `
-      <div>
-        <p class="section-kicker">Kategori</p>
-        <h3>${categoryName}</h3>
-      </div>
-      <span>${jobs.length} annonser</span>
+      <h3>${escapeHtml(categoryName)}</h3>
+      <span>${jobs.length} ${jobs.length === 1 ? "annons" : "annonser"}</span>
     `;
 
     const grid = document.createElement("div");
@@ -2765,13 +3146,50 @@ function updateRefreshStatus(messageOverride = null) {
   }
 
   const lines = [`Senast uppdaterad: ${formatTimestamp(state.lastUpdated)}`];
-
-  if (state.nextScheduledRefreshAt) {
-    lines.push(`Nästa schemalagda GitHub-refresh: ${formatTimestamp(state.nextScheduledRefreshAt)}`);
+  const ageDays = getDataAgeDays();
+  if (ageDays !== null && ageDays >= 2) {
+    lines.push(`Obs! Listan är ${ageDays} dagar gammal`);
   }
 
-  lines.push("Knappen försöker live-refresh via server, annars laddas senaste publicerade GitHub-snapshot.");
+  const nextRefresh = getNextRefreshDate();
+  if (nextRefresh) {
+    // GitHub kör schemat med fördröjning, ofta upp till någon timme, därav "cirka".
+    lines.push(`Nästa schemalagda uppdatering: cirka ${formatTimestamp(nextRefresh)}`);
+  }
+
+  lines.push("Knappen hämtar färska jobb från servern; går det inte visas den senast sparade listan.");
   elements.refreshStatus.textContent = lines.join(" · ");
+}
+
+function getDataAgeDays() {
+  const updated = toDate(state.lastUpdated);
+  if (!updated) {
+    return null;
+  }
+
+  return Math.floor((Date.now() - updated.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+// Cachen uppdateras vardagar var 6:e timme (00, 06, 12, 18 UTC, se refresh-cache.yml).
+// En sparad tidpunkt som redan har passerat ersätts med nästa planerade tillfälle.
+function getNextRefreshDate() {
+  const stored = toDate(state.nextScheduledRefreshAt);
+  const now = new Date();
+  if (stored && stored.getTime() > now.getTime()) {
+    return stored;
+  }
+
+  const candidate = new Date(now);
+  candidate.setUTCMinutes(0, 0, 0);
+  for (let step = 0; step < 24 * 8; step += 1) {
+    candidate.setUTCHours(candidate.getUTCHours() + 1);
+    const weekday = candidate.getUTCDay();
+    if (candidate.getUTCHours() % 6 === 0 && weekday >= 1 && weekday <= 5) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 async function calculateCommute() {
@@ -2787,12 +3205,12 @@ async function calculateCommute() {
     return;
   }
 
-  state.commuteStatusMessage = "Räknar pendling och bygger Google Maps-lankar...";
+  state.commuteStatusMessage = "Räknar pendling och bygger Google Maps-länkar...";
   renderCommutePanel();
 
   try {
     if (!hasBackendApi()) {
-      throw new Error("GitHub Pages fallback");
+      throw new Error("Statisk fallback");
     }
 
     const response = await fetch("./api/commute", {
@@ -2820,7 +3238,7 @@ async function calculateCommute() {
   } catch {
     state.commuteResults = buildFallbackCommuteResults(state.commuteOrigin, state.commuteDestination);
     state.commuteStatusMessage =
-      "Google Maps-lankar är klara. Exakta restider kräver server med Google Maps-nyckel; annars beräknas de när du öppnar lanken.";
+      "Google Maps-länkarna är klara. Exakta restider kräver server med Google Maps-nyckel; annars beräknas de när du öppnar länken.";
   }
 
   persistState();
@@ -2966,11 +3384,117 @@ function generateLetterFromInputs(adText, profileText) {
   };
 }
 
+// Panelerna i sidokolumnen kan fällas ihop. På mobil är de ihopfällda från början, annars
+// måste man scrolla förbi ~6000 px filter innan första jobbet syns. Valet sparas per panel.
+const panelStorageKey = "doctor-jobs-radar-panels-v1";
+const collapsiblePanels = [];
+
+function readPanelPreferences() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(panelStorageKey) ?? "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePanelPreferences(preferences) {
+  try {
+    localStorage.setItem(panelStorageKey, JSON.stringify(preferences));
+  } catch (error) {
+    console.warn("Kunde inte spara panelvalen", error);
+  }
+}
+
+function setPanelCollapsed(entry, collapsed) {
+  entry.panel.classList.toggle("is-collapsed", collapsed);
+  entry.button.setAttribute("aria-expanded", collapsed ? "false" : "true");
+}
+
+function setupCollapsiblePanels() {
+  const preferences = readPanelPreferences();
+  const startCollapsed = window.matchMedia("(max-width: 1100px)").matches;
+
+  document.querySelectorAll(".sidebar > .panel").forEach((panel) => {
+    const heading = panel.querySelector(".panel-head h2");
+    const key = panel.querySelector("[id]")?.id;
+    if (!heading || !key) {
+      return;
+    }
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "panel-toggle";
+    const label = document.createElement("span");
+    label.className = "panel-toggle-label";
+    label.textContent = heading.textContent.trim();
+    const badge = document.createElement("span");
+    badge.className = "panel-badge";
+    const chevron = document.createElement("span");
+    chevron.className = "panel-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    button.append(label, badge, chevron);
+    heading.replaceChildren(button);
+
+    const entry = { key, panel, button, badge };
+    collapsiblePanels.push(entry);
+    setPanelCollapsed(entry, typeof preferences[key] === "boolean" ? preferences[key] : startCollapsed);
+
+    button.addEventListener("click", () => {
+      const collapsed = !panel.classList.contains("is-collapsed");
+      setPanelCollapsed(entry, collapsed);
+      const current = readPanelPreferences();
+      current[key] = collapsed;
+      writePanelPreferences(current);
+    });
+  });
+}
+
+function openAccountPanel(message = "") {
+  const entry = collapsiblePanels.find((item) => item.key === "accountInput");
+  if (entry) {
+    setPanelCollapsed(entry, false);
+  }
+  if (message && elements.accountHint) {
+    elements.accountHint.textContent = message;
+  }
+  const panel = elements.accountInput?.closest(".panel");
+  panel?.scrollIntoView({ behavior: "smooth", block: "start" });
+  elements.accountInput?.focus({ preventScroll: true });
+}
+
+document.querySelectorAll('a[href="#konto"]').forEach((anchor) => {
+  anchor.addEventListener("click", (event) => {
+    event.preventDefault();
+    openAccountPanel();
+  });
+});
+
+// Visar hur många val som är aktiva i en ihopfälld panel, t.ex. "Specialitet · 2 valda".
+function updatePanelBadges() {
+  const ageLabel = ageFilters.find((filter) => filter.id === state.activeAgeFilter)?.label ?? "";
+  const pipelineLabel = pipelineViews.find((view) => view.id === state.activePipeline)?.label ?? "";
+  const badges = {
+    accountInput: isSignedIn() ? "inloggad" : "",
+    templateButtons: state.activeTemplates.size ? `${state.activeTemplates.size} valda` : "",
+    pipelineTabs: state.activePipeline !== "all" ? pipelineLabel : "",
+    categoryFilters: state.activeCategories.size ? `${state.activeCategories.size} valda` : "",
+    specialtyFilters: state.activeSpecialties.size ? `${state.activeSpecialties.size} valda` : "",
+    ageFilters: state.activeAgeFilter !== "all" ? ageLabel : "",
+    sourceList: state.activeSources.size ? `${state.activeSources.size} valda` : "",
+  };
+
+  collapsiblePanels.forEach((entry) => {
+    entry.badge.textContent = badges[entry.key] ?? "";
+  });
+}
+
 function render() {
   renderAccountPanel();
   renderTemplates();
   renderPipelineTabs();
   renderCategoryFilters();
+  renderSpecialtyFilters();
   renderAgeFilters();
   renderSourceList();
   renderSummary();
@@ -2979,6 +3503,7 @@ function render() {
   updateJobJumpControls();
   renderCommutePanel();
   updateRefreshStatus();
+  updatePanelBadges();
 
   if (elements.sortSelect) {
     elements.sortSelect.value = state.activeSort;
@@ -3006,7 +3531,7 @@ async function loadJobs({ manual = false } = {}) {
 
     render();
   } catch (error) {
-    updateRefreshStatus(`Kunde inte läsa GitHub-datan: ${error.message}`);
+    updateRefreshStatus(`Kunde inte läsa jobbdatan: ${error.message}`);
   } finally {
     elements.refreshButton.disabled = false;
     elements.refreshButton.textContent = "Hämta senaste jobb";
@@ -3023,16 +3548,30 @@ elements.clearFiltersButton.addEventListener("click", () => {
   state.activeAgeFilter = "all";
   state.activeSort = "earliest";
   state.activeCategories = new Set();
+  state.activeSpecialties = new Set();
   state.activeSources = new Set();
+  state.hideExpired = true;
+  window.clearTimeout(searchRenderTimeout);
   state.searchQuery = "";
   elements.searchInput.value = "";
+  visibleJobsPerCategory.clear();
   persistState();
   render();
 });
 
+// Sökningen väntar tills man slutat skriva en kort stund, i stället för att rendera om vid varje tangent.
+let searchRenderTimeout = null;
 elements.searchInput.addEventListener("input", (event) => {
-  state.searchQuery = event.target.value.trim();
-  render();
+  window.clearTimeout(searchRenderTimeout);
+  const query = event.target.value.trim();
+  searchRenderTimeout = window.setTimeout(() => {
+    if (query === state.searchQuery) {
+      return;
+    }
+    state.searchQuery = query;
+    visibleJobsPerCategory.clear();
+    render();
+  }, 180);
 });
 
 elements.sortSelect?.addEventListener("change", (event) => {
@@ -3140,7 +3679,7 @@ elements.copyLetterButton?.addEventListener("click", async () => {
 
 elements.useLocationButton?.addEventListener("click", () => {
   if (!navigator.geolocation) {
-    state.commuteStatusMessage = "Din webblasare stoder inte automatisk platsdelning.";
+    state.commuteStatusMessage = "Din webbläsare stöder inte automatisk platsdelning.";
     renderCommutePanel();
     return;
   }
@@ -3187,20 +3726,25 @@ elements.commuteDepartureInput?.addEventListener("change", (event) => {
 });
 
 loadStoredState();
+setupCollapsiblePanels();
 render();
 await loadJobs();
 
-window.addEventListener(
-  "scroll",
-  () => {
-    updateJobJumpControls();
-  },
-  { passive: true }
-);
+// Pilknapparna uppdateras högst en gång per bildruta, inte för varje scroll-händelse.
+let jobJumpFrame = 0;
+function scheduleJobJumpUpdate() {
+  if (jobJumpFrame) {
+    return;
+  }
 
-window.addEventListener("resize", () => {
-  updateJobJumpControls();
-});
+  jobJumpFrame = window.requestAnimationFrame(() => {
+    jobJumpFrame = 0;
+    updateJobJumpControls();
+  });
+}
+
+window.addEventListener("scroll", scheduleJobJumpUpdate, { passive: true });
+window.addEventListener("resize", scheduleJobJumpUpdate);
 
 window.setInterval(() => {
   loadJobs();

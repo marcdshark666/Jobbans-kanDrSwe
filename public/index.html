@@ -3,379 +3,411 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Läkarjobb Radar</title>
+    <title>Läkarjobb Radar – lediga läkarjobb i hela Sverige</title>
     <meta
       name="description"
-      content="Jobbradar för underläkare, BT-läkare, legitimerade läkare och specialister i Stockholm och hela Sverige."
+      content="Lediga jobb för underläkare, BT-läkare, legitimerade läkare och specialister i Stockholm och hela Sverige, samlade från flera källor."
     />
+    <meta name="theme-color" content="#1d4f7c" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap"
       rel="stylesheet"
     />
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b222c'/%3E%3Cpath d='M13 6h6v7h7v6h-7v7h-6v-7H6v-6h7z' fill='%2335d7e8'/%3E%3C/svg%3E" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d4f7c'/%3E%3Cpath d='M5 17h5l2.5-6 4 12 3-9 1.8 3H27' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="ambient-grid" aria-hidden="true"></div>
+    <!-- Egna ikoner (inga emojis): ritade som streck i 24x24, färgas med currentColor. -->
+    <svg class="icon-sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M15.5 15.5 20 20" /></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z" /><circle cx="12" cy="10" r="2.4" /></symbol>
+      <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5.5L12 3v18M12 8.5l8 2.5v10M3 21h18M7.5 8.5h1M7.5 12h1M7.5 15.5h1M15.5 14h1M15.5 17.5h1" /></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2" /></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /></symbol>
+      <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6.5 3.5h11v17L12 16.5l-5.5 4Z" /></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></symbol>
+      <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6" /></symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="6" r="2.5" /><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5" /></symbol>
+      <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4" /><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" /></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 3.5H6.5a1 1 0 0 0-1 1v15a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V8Z" /><path d="M14 3.5V8h4.5M9 12.5h6M9 16h6" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15" /></symbol>
+    </svg>
 
-    <div class="page-shell">
-      <header class="hero">
-        <div class="hero-copy">
-          <p class="eyebrow">Läkarjobb Radar</p>
-          <h1>Alla läkarjobb på ett ställe.</h1>
+    <a class="skip-link" href="#jobb">Hoppa till jobben</a>
+
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a class="brand" href="#" aria-label="Läkarjobb Radar, till början">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <rect width="32" height="32" rx="7" />
+            <path d="M5 17h5l2.5-6 4 12 3-9 1.8 3H27" />
+          </svg>
+          <span class="brand-name">Läkarjobb <span>Radar</span></span>
+        </a>
+        <nav class="topnav" aria-label="Huvudmeny">
+          <a href="#jobb">Lediga jobb</a>
+          <a href="#brev">Personligt brev</a>
+          <a href="#pendling">Pendling</a>
+          <a href="#konto">Konto</a>
+        </nav>
+        <button class="ghost-button refresh-button" id="refreshButton" type="button">
+          Hämta senaste jobb
+        </button>
+      </div>
+    </header>
+
+    <section class="intro">
+      <div class="container">
+        <div class="intro-copy">
+          <p class="eyebrow">Jobbradar för läkare</p>
+          <h1>Lediga läkarjobb i hela Sverige</h1>
           <p class="lede">
-            Underläkare, BT-läkare, legitimerad läkare och specialister separeras
-            tydligt. Du kan spara jobb, markera Sökt, Intervju eller Avböjt och se
-            vilken källa annonsen kom ifrån.
+            Annonser för underläkare, BT-läkare, legitimerade läkare och specialister, samlade
+            från regioner, bemanningsföretag och jobbsajter. Dubbletter slås ihop och du ser
+            alltid vilken källa annonsen kommer ifrån.
           </p>
+        </div>
 
-          <div class="hero-actions">
-            <button class="primary-button" id="refreshButton" type="button">
-              Hämta senaste jobb
-            </button>
-            <a
-              class="secondary-link"
-              href="https://github.com/marcdshark666/Jobbans-kanDrSwe"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Öppna GitHub-repot
-            </a>
+        <dl class="intro-stats">
+          <div>
+            <dt>Aktiva annonser</dt>
+            <dd id="heroLiveCount">0</dd>
+          </div>
+          <div>
+            <dt>Källor med träff</dt>
+            <dd id="heroSourceCount">0</dd>
+          </div>
+          <div>
+            <dt>Uppdateras</dt>
+            <dd>Vardagar var 6:e timme</dd>
+          </div>
+          <div>
+            <dt>Nästa uppdatering</dt>
+            <dd id="heroNextRefresh">Laddar …</dd>
+          </div>
+        </dl>
+
+        <div class="control-bar" role="search">
+          <div class="search-field">
+            <label class="visually-hidden" for="searchInput">Sök i titel, ort, arbetsgivare eller källa</label>
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg>
+            <input
+              id="searchInput"
+              type="search"
+              placeholder="Sök titel, ort, arbetsgivare eller källa"
+              autocomplete="off"
+            />
+          </div>
+          <div class="sort-field">
+            <label for="sortSelect">Sortera</label>
+            <select id="sortSelect" class="sort-select">
+              <option value="earliest">Tidigast publicerad först</option>
+              <option value="latest">Senast publicerad först</option>
+              <option value="deadline">Sista ansökningsdag först</option>
+              <option value="title">Titel A-Ö</option>
+            </select>
+          </div>
+          <button class="ghost-button" id="clearFiltersButton" type="button">Rensa filter</button>
+        </div>
+
+        <p class="refresh-status" id="refreshStatus" aria-live="polite">
+          Läser in senaste publicerade lista …
+        </p>
+      </div>
+    </section>
+
+    <main class="container workspace" id="jobb">
+      <aside class="sidebar" aria-label="Filter">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Område</h2>
+            <p>Växla mellan Stockholm och hela Sverige.</p>
+          </div>
+          <div class="template-buttons" id="templateButtons"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Rolltyper</h2>
+            <p>Välj vilka läkarroller som ska synas.</p>
+          </div>
+          <div class="category-filters" id="categoryFilters"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Specialitet</h2>
+            <p>Välj en eller flera. Kombineras med rolltyperna.</p>
+          </div>
+          <div class="category-filters specialty-filters" id="specialtyFilters"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Tidsfilter</h2>
+            <p>Nyligen publicerade eller nyligen upptäckta jobb.</p>
+          </div>
+          <div class="age-filters" id="ageFilters"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Källor</h2>
+            <p>Siffran visar träffar med nuvarande filter.</p>
+          </div>
+          <div class="source-list" id="sourceList"></div>
+        </section>
+
+        <section class="panel" id="konto">
+          <div class="panel-head">
+            <h2>Konto och notiser</h2>
+            <p>Logga in med din e-postadress. Inget lösenord behövs.</p>
+          </div>
+          <div class="account-shell">
+            <label class="account-label" for="accountInput">E-postadress</label>
+            <div class="account-actions">
+              <input
+                id="accountInput"
+                type="text"
+                maxlength="120"
+                placeholder="namn@mail.se"
+                autocomplete="off"
+              />
+              <button class="primary-button account-button" id="loginButton" type="button">
+                Logga in
+              </button>
+              <button class="ghost-button account-button" id="createAccountButton" type="button">
+                Skapa konto
+              </button>
+              <button class="text-button account-button" id="signoutButton" type="button">
+                Logga ut
+              </button>
+            </div>
+            <div class="account-status-row">
+              <strong id="accountBadge">Ej inloggad</strong>
+              <p id="accountHint">
+                Fyll i din e-postadress. Varje konto får sin egen sparade vy i den här webbläsaren.
+              </p>
+            </div>
+            <div class="account-presets" id="accountPresets"></div>
+
+            <section class="notification-shell">
+              <div class="notification-head">
+                <div>
+                  <strong>E-postnotiser</strong>
+                  <p>Välj vilka jobb som ska ge ett mejl när nya annonser upptäcks.</p>
+                </div>
+                <label class="toggle-switch">
+                  <input id="notificationToggle" type="checkbox" />
+                  <span>Aktivera</span>
+                </label>
+              </div>
+
+              <div class="notification-grid">
+                <div class="notification-field">
+                  <label for="notificationFrequencySelect">Frekvens</label>
+                  <select id="notificationFrequencySelect">
+                    <option value="6">Var 6:e timme</option>
+                    <option value="12">Var 12:e timme</option>
+                    <option value="24">Daglig</option>
+                  </select>
+                </div>
+
+                <div class="notification-field">
+                  <span class="account-label">Område</span>
+                  <div class="notification-tags" id="notificationTemplateFilters"></div>
+                </div>
+
+                <div class="notification-field">
+                  <span class="account-label">Roller</span>
+                  <div class="notification-tags" id="notificationCategoryFilters"></div>
+                </div>
+              </div>
+
+              <p class="notification-hint" id="notificationHint">
+                Logga in med e-post för mejlnotiser.
+              </p>
+            </section>
+          </div>
+        </section>
+      </aside>
+
+      <div class="content">
+        <div class="results-head">
+          <div>
+            <h2 id="boardTitle">Aktiva jobb</h2>
+            <p id="boardSubTitle">Sorterat efter kategori, plats och källa.</p>
+          </div>
+        </div>
+
+        <nav class="pipeline-tabs" id="pipelineTabs" aria-label="Mina annonser"></nav>
+
+        <div class="summary-grid" id="summaryGrid" aria-label="Översikt"></div>
+
+        <div class="category-boards" id="categoryBoards"></div>
+
+        <section class="tool-section generator-board" id="brev" aria-labelledby="brevTitle">
+          <div class="tool-head">
+            <svg class="icon section-icon" aria-hidden="true" focusable="false"><use href="#i-doc"></use></svg>
+            <div>
+              <h2 id="brevTitle">Annons till personligt brev</h2>
+              <p>Klistra in annonsen och din profil, så skapas ett första utkast till ansökan.</p>
+            </div>
           </div>
 
-          <p class="refresh-status" id="refreshStatus">
-            Läser in senaste publicerade snapshot...
+          <div class="generator-grid">
+            <div class="generator-step">
+              <label for="generatorAdInput">1. Annons eller brödtext</label>
+              <textarea
+                id="generatorAdInput"
+                rows="9"
+                placeholder="Klistra in annonsrubrik och brödtext här"
+              ></textarea>
+            </div>
+            <div class="generator-step">
+              <label for="generatorProfileInput">2. CV, LinkedIn eller kompetensprofil</label>
+              <textarea
+                id="generatorProfileInput"
+                rows="9"
+                placeholder="Klistra in ditt CV, din LinkedIn-länk eller en kort sammanfattning"
+              ></textarea>
+            </div>
+            <div class="generator-step generator-step-wide">
+              <label for="generatorLetterOutput">3. Personligt brev</label>
+              <textarea
+                id="generatorLetterOutput"
+                rows="12"
+                placeholder="Här skapas ett personligt brev baserat på annonsen och din profil"
+              ></textarea>
+            </div>
+          </div>
+
+          <div class="generator-actions">
+            <button class="primary-button" id="generateLetterButton" type="button">Generera brev</button>
+            <button class="ghost-button" id="copyLetterButton" type="button">Kopiera brev</button>
+          </div>
+          <p class="generator-status" id="generatorStatus">
+            Klistra in en annons och din profil för att skapa ett utkast.
           </p>
-        </div>
+        </section>
 
-        <div class="hero-signals">
-          <article class="signal-card">
-            <span>Live nu</span>
-            <strong id="heroLiveCount">0 jobb</strong>
-          </article>
-          <article class="signal-card">
-            <span>Källor med träff</span>
-            <strong id="heroSourceCount">0 källor</strong>
-          </article>
-          <article class="signal-card">
-            <span>GitHub-schema</span>
-            <strong>Vardagar var 6:e timme</strong>
-          </article>
-          <article class="signal-card">
-            <span>Nästa GitHub-refresh</span>
-            <strong id="heroNextRefresh">Laddar...</strong>
-          </article>
-        </div>
-      </header>
-
-      <main class="workspace">
-        <aside class="sidebar">
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Konto</h2>
-              <p>Logga in med din e-postadress. Inget lösenord behövs.</p>
+        <section class="tool-section commute-board" id="pendling" aria-labelledby="pendlingTitle">
+          <div class="tool-head">
+            <svg class="icon section-icon" aria-hidden="true" focusable="false"><use href="#i-route"></use></svg>
+            <div>
+              <h2 id="pendlingTitle">Pendling och restid</h2>
+              <p>Tryck "Pendla hit" på en annons, ange var du startar och jämför bil, kollektivtrafik och cykel.</p>
             </div>
-            <div class="account-shell">
-              <label class="account-label" for="accountInput">E-postadress</label>
-              <div class="account-actions">
-                <input
-                  id="accountInput"
-                  type="text"
-                  maxlength="120"
-                  placeholder="t.ex. marcdshark, adawozniak eller namn@mail.se"
-                  autocomplete="off"
-                />
-                <button class="ghost-button account-button" id="createAccountButton" type="button">
-                  Skapa konto
-                </button>
-                <button class="primary-button account-button" id="loginButton" type="button">
-                  Logga in
-                </button>
-                <button class="ghost-button account-button" id="signoutButton" type="button">
-                  Logga ut
-                </button>
-              </div>
-              <div class="account-status-row">
-                <strong id="accountBadge">Ej inloggad</strong>
-                <p id="accountHint">
-                  Fyll bara i din e-postadress. Inget lösenord behövs. Varje konto får sin egen
-                  sparade vy i den här webbläsaren, och VIP-profilerna fungerar direkt.
-                </p>
-              </div>
-              <div class="account-presets" id="accountPresets"></div>
+          </div>
 
-              <section class="notification-shell">
-                <div class="notification-head">
-                  <div>
-                    <strong>E-postnotiser</strong>
-                    <p>Välj vilka jobb som ska trigga mail till kontot när nya annonser upptäcks.</p>
-                  </div>
-                  <label class="toggle-switch">
-                    <input id="notificationToggle" type="checkbox" />
-                    <span>Aktivera</span>
-                  </label>
-                </div>
+          <div class="commute-selected-job" id="commuteSelectedJob">
+            Ingen annons vald ännu. Tryck "Pendla hit" på ett jobbkort för att fylla i destinationen automatiskt.
+          </div>
 
-                <div class="notification-grid">
-                  <div class="notification-field">
-                    <label for="notificationFrequencySelect">Frekvens</label>
-                    <select id="notificationFrequencySelect">
-                      <option value="6">Var 6:e timme</option>
-                      <option value="12">Var 12:e timme</option>
-                      <option value="24">Daglig</option>
-                    </select>
-                  </div>
-
-                  <div class="notification-field">
-                    <span class="account-label">Område</span>
-                    <div class="notification-tags" id="notificationTemplateFilters"></div>
-                  </div>
-
-                  <div class="notification-field">
-                    <span class="account-label">Roller</span>
-                    <div class="notification-tags" id="notificationCategoryFilters"></div>
-                  </div>
-                </div>
-
-                <p class="notification-hint" id="notificationHint">
-                  Logga in med e-post för mailnotiser. Användarnamn fungerar fortfarande för lokala profiler utan lösenord.
-                </p>
-              </section>
-            </div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Snabbmallar</h2>
-              <p>Växla mellan Stockholm och hela Sverige.</p>
-            </div>
-            <div class="template-buttons" id="templateButtons"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Pipeline</h2>
-              <p>Se aktiva, sparade, sökta och avslutade annonser.</p>
-            </div>
-            <div class="pipeline-tabs sidebar-pipeline" id="pipelineTabs"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Rolltyper</h2>
-              <p>Välj vilka läkarroller som ska synas.</p>
-            </div>
-            <div class="category-filters" id="categoryFilters"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Tidsfilter</h2>
-              <p>Filtrera på nyligen publicerade eller nyligen upptäckta jobb.</p>
-            </div>
-            <div class="age-filters" id="ageFilters"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-head">
-              <h2>Källor</h2>
-              <p>Filtrera på Capio, Meliva, Kry, Region Stockholm, Varbi, LinkedIn och fler.</p>
-            </div>
-            <div class="source-list" id="sourceList"></div>
-          </section>
-        </aside>
-
-        <section class="content">
-          <section class="summary-grid" id="summaryGrid"></section>
-
-          <section class="control-bar">
-            <div class="search-box">
-              <label for="searchInput">Sök i titel, ort eller källa</label>
+          <div class="commute-grid">
+            <div class="commute-field">
+              <label for="commuteOriginInput">Startadress eller ort</label>
               <input
-                id="searchInput"
-                type="search"
-                placeholder="ex. BT-läkare, Stockholm, Varbi, specialist"
+                id="commuteOriginInput"
+                type="text"
+                placeholder="t.ex. Bromma eller din adress"
               />
             </div>
 
-            <div class="toolbar-actions">
-              <div class="sort-box">
-                <label for="sortSelect">Sortering</label>
-                <select id="sortSelect" class="sort-select">
-                  <option value="earliest">Tidigast publicerad först</option>
-                  <option value="latest">Senast publicerad först</option>
-                  <option value="title">Titel A-Ö</option>
-                </select>
-              </div>
-              <button class="ghost-button" id="clearFiltersButton" type="button">
-                Rensa filter
-              </button>
-            </div>
-          </section>
-
-          <section class="board panel-board">
-            <div class="board-head">
-              <div>
-                <p class="section-kicker">Matchningar</p>
-                <h2 id="boardTitle">Aktiva jobb</h2>
-              </div>
-              <p id="boardSubTitle">Sorterat efter kategori, plats och källa.</p>
-            </div>
-            <div class="category-boards" id="categoryBoards"></div>
-          </section>
-
-          <section class="board panel-board generator-board">
-            <div class="board-head">
-              <div>
-                <p class="section-kicker">Generator</p>
-                <h2>Annons till personligt brev</h2>
-              </div>
-              <p>Klistra in annonsen och din profil sa skapas en snabb, professionell ansokan.</p>
+            <div class="commute-field">
+              <label for="commuteDestinationInput">Destination</label>
+              <input
+                id="commuteDestinationInput"
+                type="text"
+                placeholder="Fylls i när du väljer en annons"
+              />
             </div>
 
-            <div class="generator-grid">
-              <div class="generator-step">
-                <label for="generatorAdInput">1. Annons eller brödtext</label>
-                <textarea
-                  id="generatorAdInput"
-                  rows="10"
-                  placeholder="Klistra in annonsrubrik och brödtext här..."
-                ></textarea>
-              </div>
-              <div class="generator-step">
-                <label for="generatorProfileInput">2. CV, LinkedIn eller kompetensprofil</label>
-                <textarea
-                  id="generatorProfileInput"
-                  rows="10"
-                  placeholder="Klistra in ditt CV, LinkedIn-lank eller en kort kompetenssammanfattning..."
-                ></textarea>
-              </div>
-              <div class="generator-step">
-                <label for="generatorLetterOutput">3. Personligt brev</label>
-                <textarea
-                  id="generatorLetterOutput"
-                  rows="14"
-                  placeholder="Här skapas ett personligt brev baserat på annonsen och din profil..."
-                ></textarea>
-              </div>
+            <div class="commute-field">
+              <label for="commuteDepartureInput">Avgångstid</label>
+              <input id="commuteDepartureInput" type="datetime-local" />
             </div>
+          </div>
 
-            <div class="generator-actions">
-              <button class="primary-button" id="generateLetterButton" type="button">
-                Generera brev
-              </button>
-              <button class="ghost-button" id="copyLetterButton" type="button">
-                Kopiera brev
-              </button>
-            </div>
-            <p class="generator-status" id="generatorStatus">
-              Flödet står redo. Klistra in en annons och din profil för att skapa ett utkast.
-            </p>
-          </section>
+          <div class="generator-actions">
+            <button class="primary-button" id="calculateCommuteButton" type="button">Räkna pendling</button>
+            <button class="ghost-button" id="useLocationButton" type="button">Använd min plats</button>
+          </div>
 
-          <section class="board panel-board commute-board">
-            <div class="board-head">
-              <div>
-                <p class="section-kicker">Pendling</p>
-                <h2>Google Maps och restid</h2>
-              </div>
-              <p>Välj en annons med knappen "Pendla hit", ange startadress eller använd din plats och jämför bil, kollektivtrafik och cykel.</p>
-            </div>
+          <p class="generator-status" id="commuteStatus">
+            Måndag klockan 08:00 är förifyllt för att spegla vardagstrafik.
+          </p>
 
-            <div class="commute-selected-job" id="commuteSelectedJob">
-              Ingen annons vald ännu. Tryck "Pendla hit" på ett jobbkort för att fylla i destinationen automatiskt.
-            </div>
-
-            <div class="commute-grid">
-              <div class="commute-field">
-                <label for="commuteOriginInput">Startadress eller ort</label>
-                <input
-                  id="commuteOriginInput"
-                  type="text"
-                  placeholder="t.ex. Bromma, Stockholm eller din fullstandiga adress"
-                />
-              </div>
-
-              <div class="commute-field">
-                <label for="commuteDestinationInput">Destination</label>
-                <input
-                  id="commuteDestinationInput"
-                  type="text"
-                  placeholder="Fylls i automatiskt när du väljer en annons"
-                />
-              </div>
-
-              <div class="commute-field">
-                <label for="commuteDepartureInput">Avgangstid</label>
-                <input id="commuteDepartureInput" type="datetime-local" />
-              </div>
-            </div>
-
-            <div class="generator-actions">
-              <button class="ghost-button" id="useLocationButton" type="button">
-                Anvand min plats
-              </button>
-              <button class="primary-button" id="calculateCommuteButton" type="button">
-                Räkna pendling
-              </button>
-            </div>
-
-            <p class="generator-status" id="commuteStatus">
-              Måndag klockan 08:00 är förifyllt som standard för att spegla vardagstrafik.
-            </p>
-
-            <div class="commute-result-grid" id="commuteResultGrid"></div>
-          </section>
+          <div class="commute-result-grid" id="commuteResultGrid"></div>
         </section>
-      </main>
-    </div>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>
+          <strong>Läkarjobb Radar</strong> samlar offentliga annonser och länkar alltid till
+          originalet. Kontrollera villkor och sista ansökningsdag hos arbetsgivaren.
+        </p>
+        <p>Konton och sparade annonser lagras bara i din webbläsare.</p>
+      </div>
+    </footer>
 
     <template id="jobCardTemplate">
       <article class="job-card">
         <div class="job-card-top">
           <span class="job-category"></span>
+          <span class="job-specialty"></span>
           <button class="bookmark-button" type="button"></button>
         </div>
 
         <h3 class="job-title"></h3>
+
+        <ul class="job-facts">
+          <li>
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-pin"></use></svg>
+            <span class="visually-hidden">Ort: </span><span class="job-location"></span>
+          </li>
+          <li>
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-building"></use></svg>
+            <span class="visually-hidden">Arbetsgivare: </span><span class="job-employer"></span>
+          </li>
+          <li>
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="#i-link"></use></svg>
+            <span class="visually-hidden">Källa: </span><span class="job-source"></span>
+          </li>
+        </ul>
+
         <p class="job-role-summary"></p>
 
-        <div class="job-meta-grid">
+        <dl class="job-meta-grid">
           <div>
-            <span class="meta-label">Ort</span>
-            <strong class="job-location"></strong>
+            <dt>Sista ansökningsdag</dt>
+            <dd class="job-deadline"></dd>
           </div>
           <div>
-            <span class="meta-label">Firma</span>
-            <strong class="job-employer"></strong>
+            <dt>Publicerad</dt>
+            <dd class="job-published"></dd>
           </div>
           <div>
-            <span class="meta-label">Källa</span>
-            <strong class="job-source"></strong>
+            <dt>Tillträde</dt>
+            <dd class="job-start-info"></dd>
           </div>
-          <div>
-            <span class="meta-label">Publicerad</span>
-            <strong class="job-published"></strong>
+          <div class="job-seeking-row">
+            <dt>Söker</dt>
+            <dd class="job-seeking-role"></dd>
           </div>
-          <div>
-            <span class="meta-label">Söker</span>
-            <strong class="job-seeking-role"></strong>
-          </div>
-          <div>
-            <span class="meta-label">Start</span>
-            <strong class="job-start-info"></strong>
-          </div>
-          <div>
-            <span class="meta-label">Länk</span>
-            <a class="job-link" target="_blank" rel="noreferrer">Öppna annons</a>
-          </div>
-        </div>
+        </dl>
 
         <section class="job-links-panel">
           <div class="job-links-head">
-            <span>Annonslänkar</span>
+            <span>Samma annons hos flera källor</span>
             <strong class="job-link-count"></strong>
           </div>
           <div class="job-links-list"></div>
@@ -383,14 +415,18 @@
 
         <section class="job-contacts-panel">
           <div class="job-links-head">
-            <span>Chef och kontakt</span>
+            <span>Kontaktpersoner</span>
             <strong class="job-contact-count"></strong>
           </div>
           <div class="job-contacts-list"></div>
         </section>
 
         <div class="job-notes"></div>
-        <div class="job-actions"></div>
+
+        <div class="job-footer">
+          <div class="job-actions"></div>
+          <a class="job-link" target="_blank" rel="noreferrer">Öppna annonsen</a>
+        </div>
       </article>
     </template>
 

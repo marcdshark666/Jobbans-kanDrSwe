@@ -37,8 +37,7 @@ const uppsalaTerms = [
   "osthammar",
   "alvkarleby",
   "heby",
-  "habo",
-  "akademiska",
+  "akademiska sjukhuset",
   "lasarettet i enkoping",
   "region uppsala",
 ];
@@ -184,12 +183,12 @@ function buildRoleSignalText(title = "", context = "") {
   return normalizeForCompare(`${title} ${spotlight}`);
 }
 
+// Ordgränser i början så att "fast tjanst" inte blir "st tjanst" och
+// "specialist lakare"/"privat lakare" inte blir "st lakare"/"at lakare".
 function matchesBtRole(text = "") {
   return (
     /\bbt\b/.test(text) ||
-    text.includes("bt lakare") ||
-    text.includes("bt tjanst") ||
-    text.includes("bt block") ||
+    /\bbt (?:lakare|tjanst|block)/.test(text) ||
     text.includes("bastjanstgoring") ||
     text.includes("bastjanstgoringslakare")
   );
@@ -197,8 +196,7 @@ function matchesBtRole(text = "") {
 
 function matchesStRole(text = "") {
   return (
-    text.includes("st lakare") ||
-    text.includes("st tjanst") ||
+    /\bst (?:lakare|tjanst)/.test(text) ||
     text.includes("specialiseringstjanstgoring") ||
     text.includes("sikte pa st") ||
     text.includes("med mojlighet till st") ||
@@ -209,7 +207,7 @@ function matchesStRole(text = "") {
 function matchesUnderlakareRole(text = "") {
   return (
     text.includes("underlakare") ||
-    text.includes("at lakare") ||
+    /\bat lakare/.test(text) ||
     text.includes("lakarkandidat") ||
     text.includes("examinerad underlakare") ||
     text.includes("lakarexamen")
@@ -298,7 +296,9 @@ const regionTermIndex = swedishRegions.map((region) => ({
 
 function termMatches(text, term) {
   // Heltalsmatchning pa ordgrans sa att korta ortnamn (ale, are, mark) inte traffar inuti andra ord.
-  return ` ${text} `.includes(` ${term} `) || (term.length >= 6 && text.includes(term));
+  // Langre termer far vara borjan pa ett sammansatt ord, men maste borja pa en ordgrans
+  // ("koping" ska inte traffa inuti "enkoping").
+  return ` ${text} `.includes(` ${term} `) || (term.length >= 6 && ` ${text}`.includes(` ${term}`));
 }
 
 export function detectRegion(job) {
@@ -516,6 +516,88 @@ export function hasExpiredDeadlineNotice(text = "") {
   return /observera att sista ansokningsdag har passerat/i.test(normalizeForCompare(text));
 }
 
+const swedishMonthNumbers = {
+  januari: 1, februari: 2, mars: 3, april: 4, maj: 5, juni: 6,
+  juli: 7, augusti: 8, september: 9, oktober: 10, november: 11, december: 12,
+};
+
+// Hela eller förkortade månadsnamn ("jan", "sept") till månadsnummer, annars 0.
+function swedishMonthNumber(name = "") {
+  const lowered = name.toLowerCase();
+  if (swedishMonthNumbers[lowered]) {
+    return swedishMonthNumbers[lowered];
+  }
+  if (lowered.length < 3) {
+    return 0;
+  }
+  const hit = Object.keys(swedishMonthNumbers).find((month) => month.startsWith(lowered));
+  return hit ? swedishMonthNumbers[hit] : 0;
+}
+
+// Giltigt kalenderdatum? (Date.parse rullar annars 30 februari till 2 mars.)
+function toValidIsoDate(year, month, day) {
+  const iso = `${year}-${String(month).padStart(2, "0")}-${String(Number(day)).padStart(2, "0")}`;
+  const parsed = Date.parse(`${iso}T00:00:00Z`);
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== iso) {
+    return "";
+  }
+  return iso;
+}
+
+// Hämtar "Sista ansökningsdag" ur annonstext som ISO-datum (ÅÅÅÅ-MM-DD), annars "".
+export function extractApplicationDeadline(text = "") {
+  const compact = normalizeWhitespace(text);
+  const match = compact.match(
+    /Sista\s+ans[öo]kningsdag(?:en)?(?:\s+(?:är|ar))?\s*[:|]?\s*(?:(\d{4})-(\d{2})-(\d{2})|(\d{1,2})\s+([a-zåäö]+)\.?\s+(\d{4}))/i
+  );
+
+  if (!match) {
+    return "";
+  }
+
+  if (match[1]) {
+    return toValidIsoDate(match[1], Number(match[2]), match[3]);
+  }
+
+  const month = swedishMonthNumber(match[5]);
+  if (!month) {
+    return "";
+  }
+
+  return toValidIsoDate(match[6], month, match[4]);
+}
+
+// Publiceringsdatum: helst datumet efter "Publicerad/Publicerat/Publiceringsdatum".
+// Annars första datumet i texten, men aldrig sista ansökningsdagen och aldrig mer än
+// ett dygn fram i tiden (det är då nästan alltid ett sista ansökningsdatum).
+export function extractPublishedDate(text = "", applicationDeadline = "") {
+  const compact = normalizeWhitespace(text);
+  const isAcceptable = (value) => {
+    if (!value) {
+      return false;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}/.test(value)) {
+      return true;
+    }
+    if (applicationDeadline && value.slice(0, 10) === applicationDeadline.slice(0, 10)) {
+      return false;
+    }
+    const parsed = Date.parse(value);
+    return !Number.isFinite(parsed) || parsed <= Date.now() + 24 * 60 * 60 * 1000;
+  };
+
+  const labeled = compact.match(/Publicer(?:ad|at|ingsdatum)\s*[:|]?\s*(.{0,40})/i);
+  if (labeled) {
+    const candidate = extractDate(labeled[1]);
+    if (isAcceptable(candidate)) {
+      return candidate;
+    }
+  }
+
+  const fallback = extractDate(compact);
+  return isAcceptable(fallback) ? fallback : null;
+}
+
 export function buildJobId({ sourceId, title, location, link }) {
   return `${sourceId}-${hashText(
     [normalizeForCompare(title), normalizeLocationForCompare(location), cleanUrl(link)].join("|")
@@ -636,9 +718,14 @@ const specialtyMatchers = [
   { label: "internmedicin", terms: ["internmedicin"] },
 ];
 
-function detectSpecialty(normalizedText = "") {
+// Korta termer (iva, gyn) matchas som hela ord - annars traffar "iva" i "bedriva" och "aktiva".
+function specialtyTermMatches(normalizedText, term) {
+  return term.length <= 4 ? new RegExp(`\\b${term}\\b`).test(normalizedText) : normalizedText.includes(term);
+}
+
+export function detectSpecialty(normalizedText = "") {
   const hit = specialtyMatchers.find(({ terms }) =>
-    terms.some((term) => normalizedText.includes(term))
+    terms.some((term) => specialtyTermMatches(normalizedText, term))
   );
 
   return hit?.label ?? "";

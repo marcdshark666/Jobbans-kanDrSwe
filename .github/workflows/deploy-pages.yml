@@ -26,13 +26,15 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # Kopierar hela public/ (inkl. specialties.js som app.js importerar) och
+      # data/jobs-cache.json till dist/.
       - name: Prepare static artifact
-        run: |
-          mkdir -p dist/data
-          cp public/index.html dist/index.html
-          cp public/app.js dist/app.js
-          cp public/styles.css dist/styles.css
-          cp data/jobs-cache.json dist/data/jobs-cache.json
+        run: node scripts/build-static.js
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
