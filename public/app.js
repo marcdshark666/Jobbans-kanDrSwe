@@ -208,6 +208,7 @@ const state = {
   searchQuery: "",
   activeCategories: new Set(),
   activeSpecialties: new Set(),
+  specialtySearchQuery: "",
   activeSources: new Set(),
   hideExpired: true,
   bookmarks: new Set(),
@@ -245,6 +246,7 @@ const elements = {
   pipelineTabs: document.querySelector("#pipelineTabs"),
   categoryFilters: document.querySelector("#categoryFilters"),
   specialtyFilters: document.querySelector("#specialtyFilters"),
+  specialtySearchInput: document.querySelector("#specialtySearchInput"),
   ageFilters: document.querySelector("#ageFilters"),
   sourceList: document.querySelector("#sourceList"),
   summaryGrid: document.querySelector("#summaryGrid"),
@@ -1939,7 +1941,15 @@ function renderSpecialtyFilters() {
 
   elements.specialtyFilters.innerHTML = "";
 
-  SPECIALTY_LABELS.forEach((label) => {
+  const normalizedQuery = normalizeLookup(state.specialtySearchQuery);
+  const matchingLabels = SPECIALTY_LABELS.filter(
+    (label) =>
+      !normalizedQuery ||
+      state.activeSpecialties.has(label) ||
+      normalizeLookup(label).includes(normalizedQuery)
+  );
+
+  matchingLabels.forEach((label) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `category-pill specialty-pill ${state.activeSpecialties.has(label) ? "is-active" : ""}`;
@@ -3549,6 +3559,10 @@ elements.clearFiltersButton.addEventListener("click", () => {
   state.activeSort = "earliest";
   state.activeCategories = new Set();
   state.activeSpecialties = new Set();
+  state.specialtySearchQuery = "";
+  if (elements.specialtySearchInput) {
+    elements.specialtySearchInput.value = "";
+  }
   state.activeSources = new Set();
   state.hideExpired = true;
   window.clearTimeout(searchRenderTimeout);
@@ -3578,6 +3592,11 @@ elements.sortSelect?.addEventListener("change", (event) => {
   state.activeSort = event.target.value;
   persistState();
   render();
+});
+
+elements.specialtySearchInput?.addEventListener("input", (event) => {
+  state.specialtySearchQuery = event.target.value.trim();
+  renderSpecialtyFilters();
 });
 
 function submitAccountFromInput({ create = false } = {}) {

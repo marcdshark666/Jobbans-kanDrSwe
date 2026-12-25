@@ -616,6 +616,22 @@ label,
   gap: 1px;
 }
 
+.specialty-search {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+
+.specialty-search:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .specialty-filters {
   max-height: 320px;
   overflow-y: auto;
