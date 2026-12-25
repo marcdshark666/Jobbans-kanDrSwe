@@ -260,6 +260,7 @@ const elements = {
   sortSelect: document.querySelector("#sortSelect"),
   heroLiveCount: document.querySelector("#heroLiveCount"),
   heroSourceCount: document.querySelector("#heroSourceCount"),
+  heroDuplicateCount: document.querySelector("#heroDuplicateCount"),
   heroNextRefresh: document.querySelector("#heroNextRefresh"),
   jobCardTemplate: document.querySelector("#jobCardTemplate"),
   commuteSelectedJob: document.querySelector("#commuteSelectedJob"),
@@ -2646,6 +2647,15 @@ function renderSummary() {
 
   elements.heroLiveCount.textContent = groupedJobs.length.toLocaleString("sv-SE");
   elements.heroSourceCount.textContent = Number(state.stats.sourceCount ?? 0).toLocaleString("sv-SE");
+  if (elements.heroDuplicateCount) {
+    // Annonser som fanns hos flera källor och slogs ihop till en, samt hur många extra länkar det var.
+    const duplicateGroups = groupedJobs.filter((job) => job.isDuplicate);
+    const mergedLinks = duplicateGroups.reduce((sum, job) => sum + Math.max(job.duplicateCount - 1, 0), 0);
+    elements.heroDuplicateCount.textContent = duplicateGroups.length.toLocaleString("sv-SE");
+    elements.heroDuplicateCount.title =
+      `${duplicateGroups.length} annonser fanns hos flera källor. ` +
+      `${mergedLinks} extra länkar slogs ihop med dem.`;
+  }
   const nextRefresh = getNextRefreshDate();
   elements.heroNextRefresh.textContent = nextRefresh ? formatTimestamp(nextRefresh) : "Ej schemalagd";
 }
