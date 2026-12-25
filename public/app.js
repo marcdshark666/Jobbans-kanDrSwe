@@ -1,4 +1,5 @@
 ﻿import { SPECIALTY_LABELS, UNKNOWN_SPECIALTY, classifySpecialties } from "./specialties.js";
+import { initRepetitionStudio } from "./repetition.js";
 
 const dataUrl = "./data/jobs-cache.json";
 
@@ -3747,6 +3748,7 @@ elements.commuteDepartureInput?.addEventListener("change", (event) => {
 loadStoredState();
 setupCollapsiblePanels();
 render();
+initRepetitionStudio();
 await loadJobs();
 
 // Pilknapparna uppdateras högst en gång per bildruta, inte för varje scroll-händelse.
