@@ -507,15 +507,46 @@ function tryParseJsonQuestions(text, sourceId, sourceLabel, rng) {
 }
 
 // 2. Tolka klistrade flervalsfrågor (t.ex. gamla Millionaire-listor med A) B) C) D) och Svar:)
+// Delar upp klistrade flervalsfrågor i ett block per fråga. Fråga åtskiljs av tomrad
+// ELLER av att nästa fråga börjar direkt under föregående svar/alternativ (utan tomrad),
+// annars hamnar alternativ från en fråga på nästa frågas text.
+function splitMultipleChoiceBlocks(text) {
+  const isOpt = (l) => /^[A-Da-d]\s*[).:\-]\s*.+$/.test(l);
+  const isAns = (l) => /^(?:svar|rätt svar|answer|correct|facit)\s*[:\-]/i.test(l);
+  const isExp = (l) => /^(?:förklaring|explanation|källa)\s*[:\-]/i.test(l);
+  const isQStart = (l) => /^(?:\d+\s*[).:\-]\s*|fråga\s*[:\-]|q\s*[:\-])/i.test(l);
+
+  const out = [];
+  for (const raw of String(text).split(/\n{2,}/)) {
+    let cur = [];
+    let seenOpt = false;
+    let seenAns = false;
+    for (const line of raw.split("\n").map((l) => l.trim()).filter(Boolean)) {
+      const answered = seenOpt || seenAns;
+      const startsNew =
+        cur.length > 0 &&
+        answered &&
+        (isQStart(line) || (seenAns && !isAns(line) && !isExp(line)) || (seenOpt && !seenAns && !isOpt(line) && !isAns(line) && !isExp(line)));
+      if (startsNew) {
+        out.push(cur);
+        cur = [];
+        seenOpt = false;
+        seenAns = false;
+      }
+      cur.push(line);
+      if (isOpt(line)) seenOpt = true;
+      if (isAns(line)) seenAns = true;
+    }
+    if (cur.length) out.push(cur);
+  }
+  return out;
+}
+
 function parseExplicitMultipleChoice(text, sourceId, sourceLabel, rng) {
   const results = [];
-  const blocks = text.split(/\n{2,}/);
+  const blocks = splitMultipleChoiceBlocks(text);
 
-  for (const block of blocks) {
-    const lines = block
-      .split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
+  for (const lines of blocks) {
     if (lines.length < 5) continue;
 
     const optLines = {};
