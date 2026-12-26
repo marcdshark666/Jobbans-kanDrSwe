@@ -29,6 +29,31 @@
   --container: 1240px;
 }
 
+/* Mörkt läge följer systeminställningen. Samma tokens, andra värden. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0f161d;
+    --surface: #17212b;
+    --surface-muted: #1c2834;
+    --ink: #e8edf2;
+    --ink-soft: #c3ccd5;
+    --muted: #97a2ad;
+    --line: #2a3642;
+    --line-strong: #3a4857;
+    --brand: #2f6ea3;
+    --brand-hover: #3a7fbb;
+    --brand-soft: #1d2f40;
+    --warn: #e0a85a;
+    --warn-soft: #3a2c16;
+    --danger: #e07a7a;
+    --danger-soft: #3c1f1f;
+    --ok: #6cc49a;
+    --ok-soft: #173427;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
+
 *,
 *::before,
 *::after {
