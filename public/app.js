@@ -209,6 +209,8 @@ const state = {
   activeCategories: new Set(),
   activeSpecialties: new Set(),
   specialtySearchQuery: "",
+  activeEmployers: new Set(),
+  employerSearchQuery: "",
   activeSources: new Set(),
   hideExpired: true,
   bookmarks: new Set(),
@@ -247,6 +249,8 @@ const elements = {
   categoryFilters: document.querySelector("#categoryFilters"),
   specialtyFilters: document.querySelector("#specialtyFilters"),
   specialtySearchInput: document.querySelector("#specialtySearchInput"),
+  employerFilters: document.querySelector("#employerFilters"),
+  employerSearchInput: document.querySelector("#employerSearchInput"),
   ageFilters: document.querySelector("#ageFilters"),
   sourceList: document.querySelector("#sourceList"),
   summaryGrid: document.querySelector("#summaryGrid"),
@@ -1197,6 +1201,11 @@ function loadStoredState() {
         SPECIALTY_LABELS.includes(item)
       );
       state.activeSpecialties = new Set(restoredSpecialties);
+      state.activeEmployers = new Set(
+        (Array.isArray(parsed.activeEmployers) ? parsed.activeEmployers : []).filter(
+          (item) => typeof item === "string" && item.trim()
+        )
+      );
       state.activeSources = new Set(Array.isArray(parsed.activeSources) ? parsed.activeSources : []);
       state.selectedCommuteJobId = parsed.selectedCommuteJobId ?? "";
       state.commuteOrigin = parsed.commuteOrigin ?? "";
@@ -1235,6 +1244,7 @@ function persistState() {
         activeSort: state.activeSort,
         activeCategories: Array.from(state.activeCategories),
         activeSpecialties: Array.from(state.activeSpecialties),
+        activeEmployers: Array.from(state.activeEmployers),
         activeSources: Array.from(state.activeSources),
         hideExpired: state.hideExpired,
         accounts: state.accounts,
@@ -1695,6 +1705,15 @@ function matchesSpecialtyFilter(job) {
   );
 }
 
+// Arbetsgivarnamnet används som filternyckel. Tomt namn samlas under "Ej angivet".
+function getEmployerKey(job) {
+  return formatEmployerName(job.employer) || "Ej angivet";
+}
+
+function matchesEmployerFilter(job) {
+  return state.activeEmployers.size === 0 || state.activeEmployers.has(getEmployerKey(job));
+}
+
 function matchesDeadlineFilter(job) {
   return !state.hideExpired || !isDeadlineOlderThanGrace(job.applicationDeadline);
 }
@@ -1780,6 +1799,7 @@ function getFilteredJobs() {
       (job) =>
         matchesCategoryFilter(job) &&
         matchesSpecialtyFilter(job) &&
+        matchesEmployerFilter(job) &&
         matchesTemplate(job) &&
         matchesPipeline(job) &&
         matchesSearch(job) &&
@@ -1844,19 +1864,42 @@ function matchesBaseFilters(job) {
 
 function getJobsForCounts() {
   return getGroupedJobs().filter(
-    (job) => matchesBaseFilters(job) && matchesSourceFilter(job) && matchesSpecialtyFilter(job)
+    (job) =>
+      matchesBaseFilters(job) &&
+      matchesSourceFilter(job) &&
+      matchesSpecialtyFilter(job) &&
+      matchesEmployerFilter(job)
   );
 }
 
 function getJobsForSpecialtyCounts() {
   return getGroupedJobs().filter(
-    (job) => matchesBaseFilters(job) && matchesSourceFilter(job) && matchesCategoryFilter(job)
+    (job) =>
+      matchesBaseFilters(job) &&
+      matchesSourceFilter(job) &&
+      matchesCategoryFilter(job) &&
+      matchesEmployerFilter(job)
   );
 }
 
 function getJobsForSourceCounts() {
   return getGroupedJobs().filter(
-    (job) => matchesBaseFilters(job) && matchesCategoryFilter(job) && matchesSpecialtyFilter(job)
+    (job) =>
+      matchesBaseFilters(job) &&
+      matchesCategoryFilter(job) &&
+      matchesSpecialtyFilter(job) &&
+      matchesEmployerFilter(job)
+  );
+}
+
+// Arbetsgivarräknaren använder övriga filter men inte sitt eget, så man ser vad som finns kvar att välja.
+function getJobsForEmployerCounts() {
+  return getGroupedJobs().filter(
+    (job) =>
+      matchesBaseFilters(job) &&
+      matchesSourceFilter(job) &&
+      matchesCategoryFilter(job) &&
+      matchesSpecialtyFilter(job)
   );
 }
 
@@ -1974,6 +2017,55 @@ function renderSpecialtyFilters() {
       render();
     });
     elements.specialtyFilters.append(button);
+  });
+}
+
+function renderEmployerFilters() {
+  if (!elements.employerFilters) {
+    return;
+  }
+
+  const counts = new Map();
+  getJobsForEmployerCounts().forEach((job) => {
+    const key = getEmployerKey(job);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  });
+
+  // Valda arbetsgivare visas alltid, även om de inte längre har träffar.
+  state.activeEmployers.forEach((key) => {
+    if (!counts.has(key)) {
+      counts.set(key, 0);
+    }
+  });
+
+  const normalizedQuery = normalizeLookup(state.employerSearchQuery);
+  const entries = Array.from(counts.entries())
+    .filter(
+      ([key]) =>
+        !normalizedQuery || state.activeEmployers.has(key) || normalizeLookup(key).includes(normalizedQuery)
+    )
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0], "sv"));
+
+  elements.employerFilters.innerHTML = "";
+
+  entries.forEach(([key, count]) => {
+    const isActive = state.activeEmployers.has(key);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `category-pill employer-pill ${isActive ? "is-active" : ""}`;
+    button.setAttribute("aria-pressed", isActive ? "true" : "false");
+    button.innerHTML = `<span>${escapeHtml(key)}</span><strong>${count}</strong>`;
+    button.addEventListener("click", () => {
+      if (state.activeEmployers.has(key)) {
+        state.activeEmployers.delete(key);
+      } else {
+        state.activeEmployers.add(key);
+      }
+
+      persistState();
+      render();
+    });
+    elements.employerFilters.append(button);
   });
 }
 
@@ -3408,6 +3500,7 @@ function updatePanelBadges() {
     pipelineTabs: state.activePipeline !== "all" ? pipelineLabel : "",
     categoryFilters: state.activeCategories.size ? `${state.activeCategories.size} valda` : "",
     specialtyFilters: state.activeSpecialties.size ? `${state.activeSpecialties.size} valda` : "",
+    employerFilters: state.activeEmployers.size ? `${state.activeEmployers.size} valda` : "",
     ageFilters: state.activeAgeFilter !== "all" ? ageLabel : "",
     sourceList: state.activeSources.size ? `${state.activeSources.size} valda` : "",
   };
@@ -3423,6 +3516,7 @@ function render() {
   renderPipelineTabs();
   renderCategoryFilters();
   renderSpecialtyFilters();
+  renderEmployerFilters();
   renderAgeFilters();
   renderSourceList();
   renderSummary();
@@ -3481,6 +3575,11 @@ elements.clearFiltersButton.addEventListener("click", () => {
   if (elements.specialtySearchInput) {
     elements.specialtySearchInput.value = "";
   }
+  state.activeEmployers = new Set();
+  state.employerSearchQuery = "";
+  if (elements.employerSearchInput) {
+    elements.employerSearchInput.value = "";
+  }
   state.activeSources = new Set();
   state.hideExpired = true;
   window.clearTimeout(searchRenderTimeout);
@@ -3510,6 +3609,11 @@ elements.sortSelect?.addEventListener("change", (event) => {
   state.activeSort = event.target.value;
   persistState();
   render();
+});
+
+elements.employerSearchInput?.addEventListener("input", (event) => {
+  state.employerSearchQuery = event.target.value.trim();
+  renderEmployerFilters();
 });
 
 elements.specialtySearchInput?.addEventListener("input", (event) => {
