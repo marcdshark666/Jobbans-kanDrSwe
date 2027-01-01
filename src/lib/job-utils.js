@@ -191,17 +191,19 @@ export function isNonDoctorTitle(title = "") {
 
 export function classifyJob(title = "", context = "") {
   const combinedText = normalizeForCompare(`${title} ${context}`);
+  const titleText = normalizeForCompare(title);
+  // Kontroll mot uteslutna roller körs bara på titeln, inte på hela brodtexten.
+  // Bemanningsföretag söker ofta "läkare och sjuksköterskor" i samma annons – om vi
+  // kontrollerar hela texten försvinner de läkarannonser vi faktiskt vill ha.
   if (
     isNonDoctorTitle(title) ||
     containsExcludedNonDoctorRole(title) ||
-    containsExcludedNonDoctorRole(combinedText) ||
-    combinedText.includes("tandlakare") ||
-    combinedText.includes("odontolog")
+    titleText.includes("tandlakare") ||
+    titleText.includes("odontolog")
   ) {
     return null;
   }
 
-  const titleText = normalizeForCompare(title);
   const signalText = buildRoleSignalText(title, context);
 
   if (matchesBtRole(titleText)) {

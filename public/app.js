@@ -208,6 +208,7 @@ const state = {
   activeSort: "earliest",
   searchQuery: "",
   activeCategories: new Set(),
+  showConsultOnly: false,
   activeSpecialties: new Set(),
   specialtySearchQuery: "",
   activeEmployers: new Set(),
@@ -1188,6 +1189,9 @@ function loadStoredState() {
       if (typeof parsed.hideExpired === "boolean") {
         state.hideExpired = parsed.hideExpired;
       }
+      if (typeof parsed.showConsultOnly === "boolean") {
+        state.showConsultOnly = parsed.showConsultOnly;
+      }
 
       const restoredTemplates = Array.isArray(parsed.activeTemplates)
         ? parsed.activeTemplates.filter((templateId) => templates.some((template) => template.id === templateId))
@@ -1252,6 +1256,7 @@ function persistState() {
         activeEmployers: Array.from(state.activeEmployers),
         activeSources: Array.from(state.activeSources),
         hideExpired: state.hideExpired,
+        showConsultOnly: state.showConsultOnly,
         accounts: state.accounts,
         activeAccountId: state.activeAccountId,
         activeAccountName: state.activeAccountName,
@@ -1709,6 +1714,16 @@ function matchesCategoryFilter(job) {
   return state.activeCategories.size === 0 || state.activeCategories.has(job.category);
 }
 
+// Konsultuppdrag: annonstitlar från bemanningsföretag som erbjuder kortare uppdrag.
+function isConsultJob(title = "") {
+  return /konsultuppdrag|konsult\s*uppdrag|\buppdrag\s+hos\b/i.test(title);
+}
+
+function matchesConsultFilter(job) {
+  if (!state.showConsultOnly) return true;
+  return isConsultJob(job.title || "");
+}
+
 function matchesSpecialtyFilter(job) {
   return (
     state.activeSpecialties.size === 0 ||
@@ -1809,6 +1824,7 @@ function getFilteredJobs() {
     .filter(
       (job) =>
         matchesCategoryFilter(job) &&
+        matchesConsultFilter(job) &&
         matchesSpecialtyFilter(job) &&
         matchesEmployerFilter(job) &&
         matchesTemplate(job) &&
@@ -2108,6 +2124,20 @@ function renderCategoryFilters() {
     });
     elements.categoryFilters.append(button);
   });
+
+  // Konsultuppdrag-toggle: visar bara annonser med konsultuppdrag i titeln.
+  const consultCount = getGroupedJobs().filter((job) => isConsultJob(job.title || "")).length;
+  const consultButton = document.createElement("button");
+  consultButton.type = "button";
+  consultButton.className = `category-pill consult-pill ${state.showConsultOnly ? "is-active" : ""}`;
+  consultButton.setAttribute("aria-pressed", state.showConsultOnly ? "true" : "false");
+  consultButton.innerHTML = `<span>Konsultuppdrag</span><strong>${consultCount}</strong>`;
+  consultButton.addEventListener("click", () => {
+    state.showConsultOnly = !state.showConsultOnly;
+    persistState();
+    render();
+  });
+  elements.categoryFilters.append(consultButton);
 }
 
 function renderAgeFilters() {
@@ -3666,7 +3696,9 @@ function updatePanelBadges() {
     accountInput: isSignedIn() ? "inloggad" : "",
     templateButtons: state.activeTemplates.size ? `${state.activeTemplates.size} valda` : "",
     pipelineTabs: state.activePipeline !== "all" ? pipelineLabel : "",
-    categoryFilters: state.activeCategories.size ? `${state.activeCategories.size} valda` : "",
+    categoryFilters: state.activeCategories.size || state.showConsultOnly
+      ? `${state.activeCategories.size + (state.showConsultOnly ? 1 : 0)} valda`
+      : "",
     specialtyFilters: state.activeSpecialties.size ? `${state.activeSpecialties.size} valda` : "",
     employerFilters: state.activeEmployers.size ? `${state.activeEmployers.size} valda` : "",
     ageFilters: state.activeAgeFilter !== "all" ? ageLabel : "",
@@ -3751,6 +3783,7 @@ elements.clearFiltersButton.addEventListener("click", () => {
   }
   state.activeSources = new Set();
   state.hideExpired = true;
+  state.showConsultOnly = false;
   window.clearTimeout(searchRenderTimeout);
   state.searchQuery = "";
   elements.searchInput.value = "";
