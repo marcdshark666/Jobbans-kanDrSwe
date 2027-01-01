@@ -2,46 +2,13 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { aggregateJobs } from "../src/lib/job-sources.js";
+import { aggregateJobs, buildNextRefreshTimestamp } from "../src/lib/job-sources.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDirectory = path.resolve(__dirname, "..");
 const dataDirectory = path.join(rootDirectory, "data");
 const cacheFile = path.join(dataDirectory, "jobs-cache.json");
-
-function buildNextWeekdayRefreshTimestamp(fromDate) {
-  const refreshHoursUtc = [0, 6, 12, 18];
-  const candidate = new Date(fromDate);
-
-  while (true) {
-    const day = candidate.getUTCDay();
-    const isWeekday = day >= 1 && day <= 5;
-
-    if (isWeekday) {
-      for (const hour of refreshHoursUtc) {
-        const slot = new Date(
-          Date.UTC(
-            candidate.getUTCFullYear(),
-            candidate.getUTCMonth(),
-            candidate.getUTCDate(),
-            hour,
-            0,
-            0,
-            0
-          )
-        );
-
-        if (slot.getTime() > fromDate.getTime()) {
-          return slot.toISOString();
-        }
-      }
-    }
-
-    candidate.setUTCDate(candidate.getUTCDate() + 1);
-    candidate.setUTCHours(0, 0, 0, 0);
-  }
-}
 
 async function main() {
   await fs.mkdir(dataDirectory, { recursive: true });
@@ -80,7 +47,7 @@ async function main() {
         stats: snapshot.stats,
         history: snapshot.history,
         lastUpdated: snapshot.lastUpdated,
-        nextScheduledRefreshAt: buildNextWeekdayRefreshTimestamp(new Date()),
+        nextScheduledRefreshAt: buildNextRefreshTimestamp(new Date()),
         lastError: null,
       },
       null,

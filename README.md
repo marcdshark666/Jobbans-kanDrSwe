@@ -11,7 +11,7 @@ Appen hämtar jobb från flera källor och visar dem i separata kategorier. Den 
 
 - snabbmall för `Stockholm`
 - snabbmall för `Hela Sverige`
-- auto-refresh var 30:e minut
+- jobben uppdateras två gånger om dagen, morgon och kväll (06:00 och 18:00 svensk vintertid, alla dagar)
 - manuell knapp för att hämta om jobb direkt
 - markering av dubbletter
 - bokmärken / favoriter som sparas i webbläsaren
@@ -56,7 +56,7 @@ http://localhost:3000
 
 ## Projektstruktur
 
-- `server.js` serverar sidan och kör uppdateringar var 30:e minut
+- `server.js` serverar sidan och uppdaterar jobben morgon och kväll (schemat finns i `src/lib/job-sources.js`)
 - `src/lib/job-sources.js` hämtar och filtrerar jobb från källorna
 - `src/lib/job-utils.js` innehåller kategorisering, ortmatchning och dubblettlogik
 - `public/` innehåller gränssnittet

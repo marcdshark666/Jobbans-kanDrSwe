@@ -31,7 +31,27 @@ import {
   summarizeTitle,
 } from "./job-utils.js";
 
-export const refreshIntervalMs = 6 * 60 * 60 * 1000;
+// Standard för sidan (Marc 2027-01-01): jobben uppdateras två gånger om dagen, morgon och kväll,
+// alla dagar. 05 och 17 UTC = 06:00 och 18:00 svensk vintertid (07:00/19:00 sommartid).
+// Samma tider står i .github/workflows/refresh-cache.yml och i public/app.js (getNextRefreshDate).
+export const refreshHoursUtc = [5, 17];
+export const refreshIntervalMs = 12 * 60 * 60 * 1000;
+
+// Nästa planerade uppdatering efter fromDate (ISO-sträng).
+export function buildNextRefreshTimestamp(fromDate = new Date()) {
+  const from = new Date(fromDate);
+  for (let dayOffset = 0; dayOffset <= 1; dayOffset += 1) {
+    for (const hour of refreshHoursUtc) {
+      const slot = new Date(
+        Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + dayOffset, hour, 0, 0, 0)
+      );
+      if (slot.getTime() > from.getTime()) {
+        return slot.toISOString();
+      }
+    }
+  }
+  return new Date(from.getTime() + refreshIntervalMs).toISOString();
+}
 
 const requestTimeoutMs = 25000;
 

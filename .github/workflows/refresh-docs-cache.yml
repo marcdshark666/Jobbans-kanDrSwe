@@ -1,8 +1,9 @@
 name: Refresh Docs Cache
 
 on:
+  # Standard: två gånger om dagen, alla dagar. 05 och 17 UTC = 06:00 och 18:00 svensk vintertid.
   schedule:
-    - cron: "0 */6 * * 1-5"
+    - cron: "0 5,17 * * *"
   workflow_dispatch:
 
 permissions:

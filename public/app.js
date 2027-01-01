@@ -3448,7 +3448,8 @@ function getDataAgeDays() {
   return Math.floor((Date.now() - updated.getTime()) / (24 * 60 * 60 * 1000));
 }
 
-// Cachen uppdateras vardagar var 6:e timme (00, 06, 12, 18 UTC, se refresh-cache.yml).
+// Cachen uppdateras två gånger om dagen, alla dagar: 05 och 17 UTC = 06:00 och 18:00 svensk
+// vintertid (se refresh-cache.yml och refreshHoursUtc i src/lib/job-sources.js).
 // En sparad tidpunkt som redan har passerat ersätts med nästa planerade tillfälle.
 function getNextRefreshDate() {
   const stored = toDate(state.nextScheduledRefreshAt);
@@ -3461,8 +3462,7 @@ function getNextRefreshDate() {
   candidate.setUTCMinutes(0, 0, 0);
   for (let step = 0; step < 24 * 8; step += 1) {
     candidate.setUTCHours(candidate.getUTCHours() + 1);
-    const weekday = candidate.getUTCDay();
-    if (candidate.getUTCHours() % 6 === 0 && weekday >= 1 && weekday <= 5) {
+    if (candidate.getUTCHours() === 5 || candidate.getUTCHours() === 17) {
       return candidate;
     }
   }

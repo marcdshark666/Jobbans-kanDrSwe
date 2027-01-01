@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 
-import { aggregateJobs, refreshIntervalMs } from "./src/lib/job-sources.js";
+import { aggregateJobs, buildNextRefreshTimestamp, refreshIntervalMs } from "./src/lib/job-sources.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -561,39 +561,6 @@ async function loadCache() {
         console.error("Kunde inte läsa cachefil " + candidate + ":", error.message);
       }
     }
-  }
-}
-
-function buildNextRefreshTimestamp(fromDate = new Date()) {
-  const refreshHoursUtc = [0, 6, 12, 18];
-  const candidate = new Date(fromDate);
-
-  while (true) {
-    const day = candidate.getUTCDay();
-    const isWeekday = day >= 1 && day <= 5;
-
-    if (isWeekday) {
-      for (const hour of refreshHoursUtc) {
-        const slot = new Date(
-          Date.UTC(
-            candidate.getUTCFullYear(),
-            candidate.getUTCMonth(),
-            candidate.getUTCDate(),
-            hour,
-            0,
-            0,
-            0
-          )
-        );
-
-        if (slot.getTime() > fromDate.getTime()) {
-          return slot.toISOString();
-        }
-      }
-    }
-
-    candidate.setUTCDate(candidate.getUTCDate() + 1);
-    candidate.setUTCHours(0, 0, 0, 0);
   }
 }
 
@@ -1375,7 +1342,7 @@ if (!state.lastUpdated && !isServerless) {
 
 // Är cachen äldre än ett uppdateringsintervall (t.ex. efter att den lokala Tailscale-servern
 // legat nere i flera dagar) hämtas nytt direkt i bakgrunden, i stället för att visa gammal data
-// i upp till 6 h. Servern börjar lyssna direkt och visar den gamla cachen under tiden.
+// i upp till 12 h. Servern börjar lyssna direkt och visar den gamla cachen under tiden.
 const cacheAgeMs = state.lastUpdated ? Date.now() - Date.parse(state.lastUpdated) : 0;
 if (!isServerless && state.lastUpdated && !(cacheAgeMs <= refreshIntervalMs)) {
   refreshJobs({ reason: "startup-stale" }).catch((error) => {
@@ -1383,12 +1350,21 @@ if (!isServerless && state.lastUpdated && !(cacheAgeMs <= refreshIntervalMs)) {
   });
 }
 
+// Lokala servern (Tailscale) följer samma standard som GitHub-schemat: morgon och kväll.
+function scheduleNextRefresh() {
+  const next = buildNextRefreshTimestamp();
+  const delayMs = Math.max(60 * 1000, Date.parse(next) - Date.now());
+  setTimeout(() => {
+    refreshJobs({ reason: "schedule" })
+      .catch((error) => {
+        console.error("Schemalagd uppdatering misslyckades:", error);
+      })
+      .finally(scheduleNextRefresh);
+  }, delayMs);
+}
+
 if (!isServerless) {
-  setInterval(() => {
-    refreshJobs({ reason: "schedule" }).catch((error) => {
-      console.error("Schemalagd uppdatering misslyckades:", error);
-    });
-  }, refreshIntervalMs);
+  scheduleNextRefresh();
 }
 
 state.nextScheduledRefreshAt ||= buildNextRefreshTimestamp();
