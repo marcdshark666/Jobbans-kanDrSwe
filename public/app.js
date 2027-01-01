@@ -1,4 +1,5 @@
 ﻿import { SPECIALTY_LABELS, UNKNOWN_SPECIALTY, classifySpecialties } from "./specialties.js";
+import { createSwipeMode } from "./swipe.js";
 
 const dataUrl = "./data/jobs-cache.json";
 
@@ -3933,6 +3934,37 @@ elements.commuteDepartureInput?.addEventListener("change", (event) => {
 
 loadStoredState();
 setupCollapsiblePanels();
+
+// Svep-läge: använder samma filtrerade lista som korten visar.
+createSwipeMode({
+  getJobs: () => getFilteredJobs(),
+  isBookmarked: (job) => isJobBookmarked(job),
+  setBookmarked: (job, bookmarked) => {
+    setJobBookmarked(job, bookmarked);
+    persistState();
+  },
+  openJob: (job) => window.open(safeUrl(job.link), "_blank", "noopener,noreferrer"),
+  shareJob: async (job) => {
+    const url = safeUrl(job.link);
+    const title = `${job.title ?? "Läkarjobb"}${job.employer ? ` · ${job.employer}` : ""}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text: title, url });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(url);
+        window.alert("Länken är kopierad.");
+      } else {
+        window.prompt("Kopiera länken:", url);
+      }
+    } catch (error) {
+      // Användaren avbröt delningen; inget att rapportera.
+      if (error?.name !== "AbortError") window.alert("Delningen kunde inte genomföras.");
+    }
+  },
+  onChange: () => render(),
+  isSafeUrl: (value) => safeUrl(value) !== "#",
+});
+
 render();
 await loadJobs();
 
