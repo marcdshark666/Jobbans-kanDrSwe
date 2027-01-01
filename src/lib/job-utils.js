@@ -106,9 +106,93 @@ export function cleanUrl(rawUrl = "") {
   }
 }
 
+// Titlar som tydligt är läkartjänster. Används för att inte råka sortera bort en läkarannons
+// som också nämner t.ex. "chef" eller "koordinator" i titeln.
+const doctorTitlePattern = new RegExp(
+  [
+    "lakare",
+    "lakarkandidat",
+    "\\bdoktor",
+    "\\bst\\b",
+    "\\bbt\\b",
+    "allmanspecialist",
+    "\\bspecialist (?:i|inom)\\b",
+    "psykiater",
+    "\\bkirurg(?:er)?\\b",
+    "\\b(?:neuro|gyneko|kardio|radio|onko|uro|dermato|endokrino|gastroentero|hemato|nefro|reumato|anestesio|pato|fysio)log(?:er)?\\b",
+    "\\bortoped(?:er)?\\b",
+    "obstetriker",
+    "pediatriker",
+    "geriatriker",
+    "allmanmedicin",
+    "physician",
+    "doctor",
+  ].join("|")
+);
+
+// Yrken som inte är läkare. "specialist" i HR-/IT-/Tessa-specialist och kurator "till
+// specialistpsykiatrin" fick tidigare sådana annonser att klassas som Specialist.
+const nonDoctorTitlePattern = new RegExp(
+  [
+    // Sammansatta "-specialist" (integrations-, tessa-, objekt-) men inte allmänspecialist.
+    "\\b(?!allman)[a-z]+specialist(?:er|en)?\\b",
+    // Med bindestreck blir det två ord efter normaliseringen: "hr specialist", "it specialist".
+    "\\b(?:hr|it|lon|ekonomi|kommunikations|system|objekt|integrations)\\sspecialist",
+    "kurator",
+    "sekreterare",
+    "koordinator",
+    "samordnare",
+    "tekniker",
+    "ingenjor",
+    "utvecklare",
+    "projektledare",
+    "inforandeledare",
+    "administrator",
+    "handlaggare",
+    "\\bekonom\\b",
+    "controller",
+    "analytiker",
+    "psykolog",
+    "psykoterapeut",
+    "fysioterapeut",
+    "sjukgymnast",
+    "arbetsterapeut",
+    "dietist",
+    "logoped",
+    "audionom",
+    "naprapat",
+    "kiropraktor",
+    "osteopat",
+    "massor",
+    "massageterapeut",
+    "kroppsterapeut",
+    "case manager",
+    "receptionist",
+    "lokalvard",
+    "vaktmastare",
+    "apotekare",
+    "\\bfarmaceut\\b",
+    // Sektions- och avdelningschef kan vara läkartjänster (t.ex. i radiologi) och får stå kvar.
+    "enhetschef",
+    "rekryterare",
+    "\\blarare\\b",
+    "biomedicinsk",
+  ].join("|")
+);
+
+// Sant när titeln gäller ett annat yrke än läkare och inte samtidigt nämner en läkartjänst.
+export function isNonDoctorTitle(title = "") {
+  const text = normalizeForCompare(title);
+  if (!text) {
+    return false;
+  }
+  return nonDoctorTitlePattern.test(text) && !doctorTitlePattern.test(text);
+}
+
 export function classifyJob(title = "", context = "") {
   const combinedText = normalizeForCompare(`${title} ${context}`);
   if (
+    isNonDoctorTitle(title) ||
     containsExcludedNonDoctorRole(title) ||
     containsExcludedNonDoctorRole(combinedText) ||
     combinedText.includes("tandlakare") ||
@@ -957,6 +1041,10 @@ function isPlausibleEmployer(value = "") {
   return (
     Boolean(normalized) &&
     /^[A-ZÅÄÖ]/.test(trimmed) &&
+    // Menytext från jobbsajter ("Skapa bevakningAnnonseraSparadeTillbaka...") och hela meningar
+    // ("MAL-uppdrag. Innehåll och omfattning utformas") är inga arbetsgivarnamn.
+    !/skapa bevakning|annonsera|sparade|tillbaka|arbetsplats$|uppdrag$|\bvag$|gatan$/i.test(normalized) &&
+    !/(?<=\p{L}{3})[.!?]\s+\p{L}/u.test(trimmed) &&
     !/annonsera jobb|rekryteringssystem|vanliga fragor|jobbsokare|karriartips|integritet|cookie|hitta dromjobbet|logga in|sign in|linkedin|varbi/i.test(
       normalized
     ) &&
@@ -970,8 +1058,18 @@ function isPlausibleEmployer(value = "") {
   );
 }
 
+// Skrapad text saknar ibland mellanrum mellan fälten: "Karolinska UniversitetssjukhusetSista
+// ansökningsdag", "Enligt överenskommelseOmfattning: Hel-/deltid". Mellanrum läggs in före
+// kända etiketter så att de kan klippas bort.
+const gluedLabelPattern =
+  /([a-zåäöéü0-9)])(?=(?:Sista ansökningsdag|Ansök senast|Ansök|Publicerad|Tillträde|Intervjuer|Omfattning|Anställningsform|Löneform|Sysselsättningsgrad|Kontaktperson|Sök jobbet)(?![a-zåäö]))/g;
+
+export function unglueFieldLabels(value = "") {
+  return String(value ?? "").replace(gluedLabelPattern, "$1 ");
+}
+
 function sanitizeEmployerValue(value = "") {
-  return normalizeWhitespace(value)
+  return normalizeWhitespace(unglueFieldLabels(value))
     .split(
       /\b(?:Sök jobbet|Ansök|Publicerad|Sista ansökningsdag|Tillträde|Startdatum|Löneform|Sysselsättningsgrad|Ort|Län|Vill du|Vi söker|Intresseanmälan|bedrivs|Nu söker vi)\b/i
     )[0]
@@ -981,9 +1079,9 @@ function sanitizeEmployerValue(value = "") {
 }
 
 function sanitizeStartInfo(value = "") {
-  return normalizeWhitespace(value)
+  return normalizeWhitespace(unglueFieldLabels(value))
     .replace(/^(?:sdatum|datum)\s*:\s*/i, "")
-    .split(/\b(?:Löneform|Antal lediga befattningar|Sysselsättningsgrad|Ort|Län|Land|Kontakt|Ansök|Publicerad|Sista ansökningsdag)\b/i)[0]
+    .split(/\b(?:Löneform|Antal lediga befattningar|Sysselsättningsgrad|Ort|Län|Land|Kontakt|Ansök|Publicerad|Sista ansökningsdag|Intervjuer|Omfattning|Anställningsform)\b/i)[0]
     .replace(/\s{2,}/g, " ")
     .trim();
 }
@@ -1004,4 +1102,37 @@ function looksLikeStandaloneLocation(value = "") {
   return /^(stockholm|solna|uppsala|enkoping|knivsta|tierp|osthammar|goteborg|malmo|ystad|norrkoping|visby|bollnas|landskrona|strangnas|huddinge|danderyd)$/i.test(
     value
   );
+}
+
+// Arbetsgivare ur en listcell (t.ex. Varbis organisationskolumn): tvättad, eller "" om texten
+// inte ser ut som ett namn.
+// Skonsam tvätt: klipper bara bort ihopklistrade etiketter och meningar efter namnet
+// ("Meliva. På Meliva vårdcentral ..." blir "Meliva"), så att "Region Kalmar län" står kvar.
+export function cleanEmployerValue(value = "") {
+  const candidate = normalizeWhitespace(unglueFieldLabels(value))
+    .split(/\s(?:Sista ansökningsdag|Ansök senast|Ansök|Publicerad|Tillträde|Intervjuer|Omfattning|Sök jobbet)(?![a-zåäö])/)[0]
+    .split(/(?<=\p{L}{3})[.!?]\s+(?=\p{L})/u)[0]
+    .replace(/[.,;:]+$/g, "")
+    .trim();
+  return isPlausibleEmployer(candidate) ? candidate : "";
+}
+
+// Sista tvätten innan ett jobb sparas eller visas. Körs både efter varje hämtning och när
+// servern läser in en äldre cache, så att gamla fel inte ligger kvar till nästa hämtning.
+// Returnerar null för annonser som inte är läkartjänster.
+export function cleanJobRecord(job) {
+  if (!job || typeof job !== "object" || !job.title || isNonDoctorTitle(job.title)) {
+    return null;
+  }
+
+  // listEmployer är en hjälpkolumn från listsidan och sparas inte i cachen.
+  const { listEmployer, ...rest } = job;
+  const employer = cleanEmployerValue(listEmployer || job.employer || "");
+  const startInfo = job.startInfo ? sanitizeStartInfo(job.startInfo) : "";
+
+  return {
+    ...rest,
+    employer,
+    startInfo: isPlausibleStartInfo(startInfo) ? startInfo : "",
+  };
 }

@@ -7,6 +7,8 @@ import {
   buildJobId,
   categoryRank,
   classifyJob,
+  cleanEmployerValue,
+  cleanJobRecord,
   cleanUrl,
   containsExcludedNonDoctorRole,
   createHistoryEntry,
@@ -693,7 +695,7 @@ async function enrichJobFromDetail(job, source) {
       category: upgradedCategory,
       roleLabel: inferRoleLabel(job.title, combinedContext),
       roleSummary: buildRoleSummary(job.title, combinedContext),
-      employer: extractEmployerSafe(combinedContext, job.employer || source.name),
+      employer: job.listEmployer || extractEmployerSafe(combinedContext, job.employer || source.name),
       startInfo: extractStartInfoSafe(combinedContext) || job.startInfo || "",
       applicationDeadline:
         job.applicationDeadline || extractApplicationDeadline(combinedContext) || "",
@@ -842,6 +844,11 @@ function extractCandidates(html, source) {
     }
 
     const $container = pickContextContainer($anchor, $, source);
+    // Varbis listor är tabeller med egna celler för ort och organisation. Texten i hela raden
+    // gick inte att dela upp säkert, så ~200 annonser fick "Okänd ort".
+    const $row = $anchor.closest("tr");
+    const listTown = normalizeWhitespace($row.find(".pos-town").first().text());
+    const listEmployer = cleanEmployerValue($row.find(".pos-subcompany").first().text());
     const textParts = [
       $anchor.attr("aria-label"),
       $anchor.attr("title"),
@@ -880,8 +887,9 @@ function extractCandidates(html, source) {
       category,
       roleLabel: inferRoleLabel(title, combined),
       roleSummary: buildRoleSummary(title, combined),
-      location: extractLocation(combined),
-      employer: extractEmployerSafe(combined, source.name),
+      location: listTown || extractLocation(combined),
+      employer: listEmployer || extractEmployerSafe(combined, source.name),
+      listEmployer,
       startInfo: extractStartInfoSafe(combined),
       applicationDeadline,
       // Forsta datumet i listtexten ar oftast sista ansokningsdagen, inte publiceringen.
@@ -1065,6 +1073,9 @@ export async function aggregateJobs({ previousHistory = {}, previousJobs = [] } 
   }
 
   const cleanedJobs = collectedJobs
+    // Icke-läkarjobb bort och tvättade fält (även för jobb som bärs över från förra hämtningen).
+    .map(cleanJobRecord)
+    .filter(Boolean)
     .filter((job) => !isForeignJob(job) && !isNoiseTitle(job.title) && !isApplicationDeadlinePassed(job))
     .map((job) => {
       const matches = resolveRegionMatches(job);

@@ -1,0 +1,556 @@
+/* Läkarjobb Radar – glas och rörelse (Marc 2027-01-01, CK-20270101-jobbradarglas)
+   Marc bad om Apple-lika animationer och frostat glas med opacitet, som på
+   KLINISKT (kliniskt.vercel.app). Det ersätter "inga glas" i huvudet på styles.css.
+
+   Lagret ligger i en egen fil som laddas efter styles.css. Tas raden i index.html
+   bort är sidan exakt som förut. Rörelsen styrs av glas.js (klassen .glas-rorelse
+   på <html>), så utan JavaScript syns allt direkt utan intoning.
+
+   Prestanda: backdrop-filter bara på få ytor (toppfält, sökfält, statistik,
+   filterkolumn). Jobbkorten är halvgenomskinliga utan egen oskärpa: bakgrunden
+   bakom dem är redan mjuka färgfält, så det ser likadant ut och kostar inget när
+   man scrollar genom 60 kort. backdrop-filter skrivs med fasta värden (inte
+   var()) eftersom Safari tappar -webkit-backdrop-filter med variabler. */
+
+:root {
+  --glas-yta: rgba(255, 255, 255, 0.6);
+  --glas-yta-stark: rgba(255, 255, 255, 0.76);
+  --glas-glans: linear-gradient(160deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.06) 46%, rgba(214, 232, 245, 0.2));
+  --glas-kant: rgba(255, 255, 255, 0.82);
+  --glas-harlinje: rgba(22, 48, 74, 0.09);
+  --glas-skugga:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px var(--glas-harlinje),
+    0 14px 34px -16px rgba(20, 44, 70, 0.26);
+  --glas-skugga-lyft:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 1px rgba(22, 48, 74, 0.12),
+    0 26px 50px -20px rgba(20, 44, 70, 0.36);
+  --glas-reflex: rgba(255, 255, 255, 0.7);
+  --glas-falt: rgba(255, 255, 255, 0.74);
+  --glas-flik: rgba(22, 48, 74, 0.06);
+  /* Apples mjuka inbromsning: snabb start, lång utklingning. */
+  --fjader: cubic-bezier(0.16, 1, 0.3, 1);
+  --radie-glas: 14px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glas-yta: rgba(23, 33, 43, 0.58);
+    --glas-yta-stark: rgba(23, 33, 43, 0.78);
+    --glas-glans: linear-gradient(160deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0) 46%, rgba(120, 170, 215, 0.05));
+    --glas-kant: rgba(255, 255, 255, 0.1);
+    --glas-harlinje: rgba(0, 0, 0, 0.35);
+    --glas-skugga:
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      0 0 0 1px var(--glas-harlinje),
+      0 16px 36px -14px rgba(0, 0, 0, 0.55);
+    --glas-skugga-lyft:
+      inset 0 1px 0 rgba(255, 255, 255, 0.1),
+      0 0 0 1px rgba(0, 0, 0, 0.45),
+      0 28px 52px -18px rgba(0, 0, 0, 0.7);
+    --glas-reflex: rgba(140, 190, 240, 0.12);
+    --glas-falt: rgba(23, 33, 43, 0.72);
+    --glas-flik: rgba(255, 255, 255, 0.05);
+  }
+}
+
+/* ---------- Bakgrund: mjuka färgfält som driver långsamt ---------- */
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: -25vmax;
+  z-index: -1;
+  pointer-events: none;
+}
+
+body::before {
+  background:
+    radial-gradient(38vmax 30vmax at 22% 16%, rgba(120, 170, 215, 0.34), transparent 70%),
+    radial-gradient(34vmax 28vmax at 82% 24%, rgba(110, 196, 186, 0.24), transparent 70%),
+    radial-gradient(40vmax 32vmax at 68% 84%, rgba(236, 196, 140, 0.22), transparent 70%);
+  animation: glas-drift-a 38s ease-in-out infinite alternate;
+}
+
+body::after {
+  background:
+    radial-gradient(30vmax 26vmax at 30% 76%, rgba(150, 140, 215, 0.16), transparent 70%),
+    radial-gradient(26vmax 22vmax at 56% 42%, rgba(120, 180, 230, 0.14), transparent 70%);
+  animation: glas-drift-b 46s ease-in-out infinite alternate;
+}
+
+@media (prefers-color-scheme: dark) {
+  body::before {
+    background:
+      radial-gradient(38vmax 30vmax at 22% 16%, rgba(47, 110, 163, 0.32), transparent 70%),
+      radial-gradient(34vmax 28vmax at 82% 24%, rgba(31, 120, 110, 0.22), transparent 70%),
+      radial-gradient(40vmax 32vmax at 68% 84%, rgba(150, 100, 40, 0.16), transparent 70%);
+  }
+
+  body::after {
+    background:
+      radial-gradient(30vmax 26vmax at 30% 76%, rgba(90, 70, 170, 0.18), transparent 70%),
+      radial-gradient(26vmax 22vmax at 56% 42%, rgba(47, 110, 163, 0.14), transparent 70%);
+  }
+}
+
+@keyframes glas-drift-a {
+  to {
+    transform: translate3d(4vmax, 3vmax, 0) rotate(8deg) scale(1.08);
+  }
+}
+
+@keyframes glas-drift-b {
+  from {
+    transform: scale(1.05);
+  }
+  to {
+    transform: translate3d(-5vmax, -3vmax, 0) rotate(-10deg) scale(0.95);
+  }
+}
+
+/* ---------- Glasytor ---------- */
+
+.topbar {
+  position: relative;
+  z-index: 5;
+  background: var(--glas-yta-stark);
+  border-bottom: 1px solid var(--glas-harlinje);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+.topnav a {
+  transition: background-color 0.25s var(--fjader), color 0.2s ease;
+}
+
+.topnav a:hover {
+  background: var(--glas-flik);
+}
+
+.intro {
+  background: transparent;
+  border-bottom: 0;
+}
+
+.intro h1 {
+  background: linear-gradient(100deg, var(--ink) 0%, var(--ink) 38%, var(--brand) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  /* ger plats åt svansar (j, g) som annars klipps av background-clip */
+  padding-bottom: 0.06em;
+}
+
+@media (prefers-color-scheme: dark) {
+  .intro h1 {
+    background-image: linear-gradient(100deg, var(--ink) 0%, var(--ink) 38%, #8ab8e0 100%);
+  }
+}
+
+.intro-stats {
+  padding: 0 4px;
+  border: 1px solid var(--glas-kant);
+  border-radius: 16px;
+  background: var(--glas-glans), var(--glas-yta);
+  box-shadow: var(--glas-skugga);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+}
+
+.intro-stats > div,
+.intro-stats > div:first-child {
+  border-left-color: var(--glas-harlinje);
+}
+
+.intro-stats > div:first-child {
+  padding-left: 20px;
+}
+
+/* Mobil: rutnät 2 x 3 inne i glasplattan, lika luft i alla celler. */
+@media (max-width: 760px) {
+  .intro-stats {
+    padding: 0;
+  }
+
+  .intro-stats > div,
+  .intro-stats > div:first-child,
+  .intro-stats > div:nth-child(even) {
+    padding: 11px 16px;
+  }
+
+  .intro-stats > div:nth-child(even) {
+    border-left-color: var(--glas-harlinje);
+  }
+
+  .intro-stats > div:nth-child(n + 3) {
+    border-top-color: var(--glas-harlinje);
+  }
+}
+
+.search-field input,
+.sort-field select,
+.control-bar > .ghost-button {
+  border-color: var(--glas-harlinje);
+  border-radius: 12px;
+  background-color: var(--glas-falt);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 10px 26px -16px rgba(20, 44, 70, 0.35);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  transition: border-color 0.25s ease, box-shadow 0.45s var(--fjader), transform 0.35s var(--fjader), background-color 0.25s ease;
+}
+
+.search-field input:focus,
+.sort-field select:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px rgba(29, 79, 124, 0.14), 0 14px 34px -14px rgba(29, 79, 124, 0.4);
+}
+
+.sidebar {
+  padding: 18px 18px 6px;
+  border: 1px solid var(--glas-kant);
+  border-radius: 18px;
+  background: var(--glas-glans), var(--glas-yta);
+  box-shadow: var(--glas-skugga);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  backdrop-filter: blur(24px) saturate(170%);
+}
+
+.sidebar .panel {
+  border-bottom-color: var(--glas-harlinje);
+}
+
+@media (max-width: 1100px) {
+  .sidebar {
+    padding: 0;
+    border-color: var(--glas-kant);
+    border-radius: 16px;
+    background: var(--glas-glans), var(--glas-yta);
+  }
+}
+
+/* Segmentväljare (Aktiva, Bokmärken …) som på iOS: glasränna med ljus flik. */
+.pipeline-tabs {
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 4px;
+  border-bottom: 0;
+  border-radius: 12px;
+  background: var(--glas-flik);
+  box-shadow: inset 0 1px 2px rgba(20, 44, 70, 0.06);
+}
+
+.pipeline-tab {
+  margin-bottom: 0;
+  padding: 7px 12px;
+  border-bottom: 0;
+  border-radius: 9px;
+  transition: background-color 0.35s var(--fjader), color 0.2s ease, box-shadow 0.35s var(--fjader), transform 0.3s var(--fjader);
+}
+
+.pipeline-tab.is-active {
+  background: var(--glas-yta-stark);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 0 0 1px var(--glas-harlinje), 0 4px 14px -6px rgba(20, 44, 70, 0.3);
+}
+
+/* ---------- Jobbkort ---------- */
+
+.job-card {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--glas-kant);
+  border-radius: var(--radie-glas);
+  background: var(--glas-glans), var(--glas-yta);
+  box-shadow: var(--glas-skugga);
+  transition:
+    transform 0.55s var(--fjader),
+    box-shadow 0.55s var(--fjader),
+    border-color 0.3s ease,
+    opacity 0.8s var(--fjader),
+    filter 0.8s var(--fjader),
+    translate 0.8s var(--fjader),
+    scale 0.8s var(--fjader);
+}
+
+/* Ljusreflex som följer muspekaren (läge sätts av glas.js). Ligger under
+   texten tack vare isolation + z-index -1. */
+.job-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(440px circle at var(--glas-x, 50%) var(--glas-y, 0%), var(--glas-reflex), transparent 62%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s var(--fjader);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .job-card:hover {
+    border-color: var(--glas-kant);
+    box-shadow: var(--glas-skugga-lyft);
+    transform: translateY(-3px);
+  }
+
+  .job-card:hover::before {
+    opacity: 1;
+  }
+}
+
+.job-links-panel,
+.job-contacts-panel,
+.job-meta-grid {
+  border-color: var(--glas-harlinje);
+}
+
+/* ---------- Knappar: lyft och tryck ---------- */
+
+.primary-button,
+.ghost-button,
+.job-footer .job-link,
+.template-button,
+.category-pill,
+.status-chip,
+.bookmark-button,
+.account-preset,
+.job-jump-button {
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.4s var(--fjader),
+    transform 0.4s var(--fjader);
+}
+
+.primary-button,
+.job-footer .job-link {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 18px -10px rgba(29, 79, 124, 0.7);
+}
+
+.ghost-button {
+  background-color: var(--glas-falt);
+  border-color: var(--glas-harlinje);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .primary-button:hover:not(:disabled),
+  .job-footer .job-link:hover {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 14px 26px -12px rgba(29, 79, 124, 0.75);
+    transform: translateY(-1px);
+  }
+
+  .ghost-button:hover:not(:disabled),
+  .template-button:hover:not(:disabled),
+  .bookmark-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 8px 18px -12px rgba(20, 44, 70, 0.4);
+  }
+}
+
+:is(.primary-button, .ghost-button, .job-footer .job-link, .template-button, .category-pill, .status-chip, .bookmark-button, .account-preset, .job-jump-button, .pipeline-tab):active:not(:disabled) {
+  transform: scale(0.96);
+  transition-duration: 0.1s;
+}
+
+.job-jump-button {
+  border-color: var(--glas-kant);
+  border-radius: 12px;
+  background: var(--glas-yta-stark);
+  box-shadow: var(--glas-skugga);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+}
+
+/* ---------- Övriga ytor ---------- */
+
+.tool-section,
+.empty-state {
+  border-color: var(--glas-kant);
+  border-radius: 16px;
+  background: var(--glas-glans), var(--glas-yta);
+  box-shadow: var(--glas-skugga);
+}
+
+.empty-state {
+  border-style: solid;
+}
+
+.site-footer {
+  border-top-color: var(--glas-harlinje);
+  background: var(--glas-yta);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+}
+
+/* Utan stöd för backdrop-filter blir glaset tätare så att texten står still. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glas-yta: rgba(255, 255, 255, 0.86);
+    --glas-yta-stark: rgba(255, 255, 255, 0.94);
+    --glas-falt: rgba(255, 255, 255, 0.94);
+  }
+}
+
+/* ---------- Intoning vid sidladdning (ren CSS, körs även utan JS) ----------
+   Kort och bara med opacitet, förflyttning och oskärpa, som grafikkortet kan
+   animera även när app.js är upptagen med att läsa in jobblistan. Hela kaskaden
+   är klar inom en sekund efter första bildrutan. */
+
+@media (prefers-reduced-motion: no-preference) {
+  .topbar {
+    animation: glas-ner 0.7s var(--fjader) both;
+  }
+
+  .intro .eyebrow,
+  .intro .lede,
+  .refresh-status,
+  .results-head {
+    animation: glas-upp 0.75s var(--fjader) both;
+  }
+
+  .intro h1 {
+    animation: glas-rubrik 0.9s var(--fjader) 0.04s both;
+  }
+
+  .intro .lede {
+    animation-delay: 0.1s;
+  }
+
+  .intro-stats,
+  .control-bar,
+  .sidebar {
+    animation: glas-upp-skarp 0.75s var(--fjader) both;
+  }
+
+  .intro-stats {
+    animation-delay: 0.16s;
+  }
+
+  .intro-stats > div {
+    animation: glas-tona 0.7s var(--fjader) both;
+  }
+
+  .intro-stats > div:nth-child(1) { animation-delay: 0.2s; }
+  .intro-stats > div:nth-child(2) { animation-delay: 0.24s; }
+  .intro-stats > div:nth-child(3) { animation-delay: 0.28s; }
+  .intro-stats > div:nth-child(4) { animation-delay: 0.32s; }
+  .intro-stats > div:nth-child(5) { animation-delay: 0.36s; }
+
+  .control-bar {
+    animation-delay: 0.22s;
+  }
+
+  .refresh-status {
+    animation-delay: 0.26s;
+  }
+
+  .sidebar {
+    animation-delay: 0.28s;
+  }
+
+  .results-head {
+    animation-delay: 0.3s;
+  }
+}
+
+@keyframes glas-ner {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+
+@keyframes glas-upp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(6px);
+  }
+}
+
+/* Utan blur: ytor med egen backdrop-filter inuti får inte ligga under ett
+   filter, då tappar glaset sin oskärpa under animationen. */
+@keyframes glas-upp-skarp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@keyframes glas-rubrik {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.985);
+    filter: blur(12px);
+  }
+}
+
+@keyframes glas-tona {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* ---------- Intoning när kort kommer in i bild (klasser från glas.js) ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .glas-rorelse .glas-led:not(.job-card) {
+    transition:
+      opacity 0.8s var(--fjader),
+      filter 0.8s var(--fjader),
+      translate 0.8s var(--fjader),
+      scale 0.8s var(--fjader);
+  }
+
+  /* translate/scale (egna egenskaper) i stället för transform, så att
+     hovringens lyft på jobbkorten inte krockar med intoningen. */
+  .glas-rorelse .glas-vantar {
+    opacity: 0;
+    filter: blur(10px);
+    translate: 0 30px;
+    scale: 0.98;
+  }
+
+  .glas-rorelse .glas-direkt {
+    transition: none !important;
+  }
+
+  .glas-rorelse .glas-vantar.glas-snabb {
+    filter: blur(3px);
+    translate: 0 8px;
+    scale: 1;
+  }
+}
+
+@media print {
+  body::before,
+  body::after {
+    display: none;
+  }
+
+  .glas-vantar {
+    opacity: 1 !important;
+    filter: none !important;
+    translate: none !important;
+    scale: none !important;
+  }
+}
+
+/* Reducera rörelse: inget driver, inget tonar in. Samma glas, bara stilla. */
+@media (prefers-reduced-motion: reduce) {
+  body::before,
+  body::after {
+    animation: none;
+  }
+
+  .job-card:hover,
+  :is(.primary-button, .ghost-button, .job-footer .job-link, .template-button, .bookmark-button):hover {
+    transform: none;
+  }
+}

@@ -5,12 +5,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 
+import { cleanJobRecord } from "./src/lib/job-utils.js";
 import { aggregateJobs, buildNextRefreshTimestamp, refreshIntervalMs } from "./src/lib/job-sources.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+app.disable("x-powered-by");
 const port = Number(process.env.PORT || 3000);
 const dataDirectory = path.join(__dirname, "data");
 const cacheFile = path.join(dataDirectory, "jobs-cache.json");
@@ -546,8 +548,10 @@ async function loadCache() {
   for (const candidate of new Set([writableCacheFile, cacheFile])) {
     try {
       const cached = JSON.parse(await fs.readFile(candidate, "utf8"));
+      // En cache från äldre kod kan innehålla icke-läkarjobb och otvättade fält; tvätta vid inläsning.
+      const cachedJobs = Array.isArray(cached.jobs) ? cached.jobs.map(cleanJobRecord).filter(Boolean) : [];
       Object.assign(state, {
-        jobs: cached.jobs ?? [],
+        jobs: cachedJobs,
         sourceSummaries: cached.sourceSummaries ?? [],
         stats: cached.stats ?? {},
         history: cached.history ?? {},

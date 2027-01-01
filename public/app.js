@@ -617,7 +617,8 @@ function parsePublicationValue(value, fallbackTimestamp = null) {
       return result;
     }
 
-    if (/timme|hour/.test(unit)) {
+    // "timmar" måste fångas här: annars träffade /ar|year/ nedan och "15 timmar sedan" blev 15 år sedan.
+    if (/^(?:timme|timmar|hour|hours)$/.test(unit)) {
       result.setHours(result.getHours() - amount);
       return result;
     }
@@ -627,7 +628,8 @@ function parsePublicationValue(value, fallbackTimestamp = null) {
       return result;
     }
 
-    if (/vecka|week/.test(unit)) {
+    // "veckor" innehåller inte "vecka", så "2 veckor sedan" blev tidigare inget datum alls.
+    if (/^(?:vecka|veckor|week|weeks)$/.test(unit)) {
       result.setDate(result.getDate() - amount * 7);
       return result;
     }
@@ -637,7 +639,7 @@ function parsePublicationValue(value, fallbackTimestamp = null) {
       return result;
     }
 
-    if (/ar|year/.test(unit)) {
+    if (/^(?:ar|year|years)$/.test(unit)) {
       result.setFullYear(result.getFullYear() - amount);
       return result;
     }
