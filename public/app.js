@@ -165,6 +165,7 @@ const categories = [
 const pipelineViews = [
   { id: "all", label: "Aktiva" },
   { id: "bookmarks", label: "Bokmärken" },
+  { id: "interested", label: "Intresserad" },
   { id: "applied", label: "Sökt" },
   { id: "interview", label: "Intervju" },
   { id: "rejected", label: "Avböjt" },
@@ -213,6 +214,8 @@ const state = {
   employerSearchQuery: "",
   activeSources: new Set(),
   hideExpired: true,
+  // Sätts från API:t: true när servern kan skicka mejl själv (Resend). Annars öppnas mejlappen.
+  emailConfigured: false,
   bookmarks: new Set(),
   statuses: {},
   accounts: {},
@@ -1507,6 +1510,12 @@ function buildMergedJob(groupKey, groupJobs, duplicateKeys = new Map()) {
   return {
     id: `group:${groupKey}`,
     aliasIds: buildJobAliasIds(groupKey, groupJobs, duplicateKeys),
+    // Serverns egna id:n för annonserna i gruppen, huvudannonsen först (används av /api/interest).
+    sourceJobIds: Array.from(
+      new Set(
+        [groupJobs.find((job) => job.link === primaryEntry?.link)?.id, ...groupJobs.map((job) => job.id)].filter(Boolean)
+      )
+    ),
     groupKey,
     title,
     category,
@@ -1814,6 +1823,7 @@ function getStatusCounts() {
   const counts = {
     active: 0,
     bookmarks: 0,
+    interested: 0,
     applied: 0,
     interview: 0,
     rejected: 0,
@@ -1825,6 +1835,10 @@ function getStatusCounts() {
 
     if (status === "active") {
       counts.active += 1;
+    }
+
+    if (status === "interested") {
+      counts.interested += 1;
     }
 
     if (status === "applied") {
@@ -1955,6 +1969,7 @@ function renderPipelineTabs() {
   const countMap = {
     all: statusCounts.active,
     bookmarks: statusCounts.bookmarks,
+    interested: statusCounts.interested,
     applied: statusCounts.applied,
     interview: statusCounts.interview,
     rejected: statusCounts.rejected,
@@ -2987,6 +3002,149 @@ function createStatusButton(job, statusId, label) {
   return button;
 }
 
+// Liten bekräftelse längst ner på skärmen. Överlever render(), som bygger om alla jobbkort.
+let toastTimeout = null;
+function showToast(message, { actionLabel = "", actionHref = "", isError = false, durationMs = 7000 } = {}) {
+  let toast = document.querySelector("#appToast");
+  if (!toast) {
+    toast = document.createElement("div");
+    toast.id = "appToast";
+    toast.className = "app-toast";
+    toast.setAttribute("role", "status");
+    toast.setAttribute("aria-live", "polite");
+    document.body.append(toast);
+  }
+
+  const text = document.createElement("span");
+  text.className = "app-toast-text";
+  text.textContent = message;
+  const parts = [text];
+
+  if (actionLabel && actionHref) {
+    const action = document.createElement("a");
+    action.className = "app-toast-action";
+    action.href = actionHref;
+    action.textContent = actionLabel;
+    parts.push(action);
+  }
+
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "app-toast-close";
+  close.textContent = "Stäng";
+  close.addEventListener("click", () => {
+    toast.hidden = true;
+  });
+  parts.push(close);
+
+  toast.replaceChildren(...parts);
+  toast.classList.toggle("is-error", isError);
+  toast.hidden = false;
+  window.clearTimeout(toastTimeout);
+  toastTimeout = window.setTimeout(() => {
+    toast.hidden = true;
+  }, durationMs);
+}
+
+// mailto-länk till en själv med annonsens länk, för när servern inte kan skicka mejl.
+function buildInterestMailto(job, email = "") {
+  const deadline = parseDeadline(job.applicationDeadline);
+  const lines = [
+    "Jag markerade det här jobbet som intressant i Läkarjobb Radar.",
+    "",
+    job.title,
+    job.employer ? `Arbetsgivare: ${formatEmployerName(job.employer)}` : null,
+    job.location ? `Ort: ${job.location}` : null,
+    `Sista ansökningsdag: ${deadline || "ej angiven"}`,
+    "",
+    `Annonsen: ${safeUrl(job.link)}`,
+  ].filter((line) => line !== null);
+  const subject = `Intresserad: ${job.title}`.slice(0, 150);
+  return `mailto:${encodeURIComponent(email).replace(/%40/g, "@")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join("\n"))}`;
+}
+
+async function sendInterestEmail(job, email) {
+  const mailtoHref = buildInterestMailto(job, email);
+  try {
+    const response = await fetch("./api/interest", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ email, jobIds: job.sourceJobIds ?? [] }),
+    });
+    const payload = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(payload.error || `HTTP ${response.status}`);
+    }
+
+    showToast(`Sparad under Intresserad. Länken är mejlad till ${email}.`);
+  } catch (error) {
+    showToast(`Sparad under Intresserad, men mejlet kunde inte skickas automatiskt (${error.message}).`, {
+      actionLabel: "Skicka via mejlappen",
+      actionHref: mailtoHref,
+      isError: true,
+      durationMs: 15000,
+    });
+  }
+}
+
+// "Intresserad": sparar jobbet i kontot (egen flik + Bokmärken) och mejlar länken till en själv.
+// Andra klicket tar bort markeringen (bokmärket ligger kvar, det tas bort med Spara-knappen).
+function createInterestButton(job) {
+  const button = document.createElement("button");
+  const isCurrent = getPipelineStatus(job) === "interested";
+  button.type = "button";
+  button.className = `status-chip interest-button ${isCurrent ? "is-status-active" : ""}`;
+  button.setAttribute("aria-pressed", isCurrent ? "true" : "false");
+  button.dataset.status = "interested";
+  const label = document.createElement("span");
+  label.textContent = "Intresserad";
+  button.append(createIcon("star"), label);
+  button.disabled = !isSignedIn();
+  button.title = !isSignedIn()
+    ? "Logga in med din e-postadress för att spara intressanta jobb."
+    : isCurrent
+      ? "Ta bort markeringen Intresserad"
+      : "Spara i ditt konto och mejla länken till dig själv";
+
+  button.addEventListener("click", () => {
+    if (!isSignedIn()) {
+      return;
+    }
+
+    if (getPipelineStatus(job) === "interested") {
+      setPipelineStatus(job, "active");
+      persistState();
+      render();
+      showToast("Markeringen Intresserad är borttagen.", { durationMs: 4000 });
+      return;
+    }
+
+    setPipelineStatus(job, "interested");
+    setJobBookmarked(job, true);
+    persistState();
+    render();
+
+    const email = getNotificationEmail();
+    if (state.emailConfigured && email) {
+      sendInterestEmail(job, email);
+      return;
+    }
+
+    // Servern kan inte mejla (eller e-post saknas): öppna mejlappen direkt, medan klicket fortfarande räknas.
+    const mailtoHref = buildInterestMailto(job, email);
+    showToast(
+      email
+        ? "Sparad under Intresserad. Mejlappen öppnas med länken ifylld – tryck Skicka."
+        : "Sparad under Intresserad. Lägg in din e-post under Konto så fylls mottagaren i nästa gång.",
+      { actionLabel: "Öppna mejlet igen", actionHref: mailtoHref, durationMs: 15000 }
+    );
+    window.location.href = mailtoHref;
+  });
+
+  return button;
+}
+
 // Arbetsförmedlingen skickar ofta arbetsgivaren i VERSALER ("VÄSTRA GÖTALANDSREGIONEN"), som
 // är svårläst och bryts mitt i ordet i smala rutor. Visas med stor begynnelsebokstav; korta
 // ord som AB och SÖS lämnas som de är.
@@ -3179,7 +3337,8 @@ function createJobCard(job) {
     createStatusButton(job, "applied", "Sökt"),
     createStatusButton(job, "interview", "Intervju"),
     createStatusButton(job, "rejected", "Avböjt"),
-    createStatusButton(job, "not_interested", "Ej intressant")
+    createStatusButton(job, "not_interested", "Ej intressant"),
+    createInterestButton(job)
   );
 
   return fragment;
@@ -3550,6 +3709,7 @@ async function loadJobs({ manual = false } = {}) {
     state.stats = payload.stats ?? {};
     state.lastUpdated = payload.lastUpdated ?? null;
     state.nextScheduledRefreshAt = payload.nextScheduledRefreshAt ?? null;
+    state.emailConfigured = payload.emailConfigured === true;
 
     render();
   } catch (error) {

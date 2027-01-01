@@ -1494,6 +1494,87 @@ label,
   color: var(--muted);
 }
 
+/* "Intresserad": sparar jobbet i kontot och mejlar länken till en själv. */
+.status-chip.interest-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.status-chip.interest-button .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.status-chip.interest-button.is-status-active {
+  background: var(--brand);
+  color: #ffffff;
+}
+
+.status-chip.interest-button.is-status-active .icon {
+  fill: currentColor;
+}
+
+/* Mörkt läge: marinblå text på mörk botten blir för svag, så den ljusas upp. */
+@media (prefers-color-scheme: dark) {
+  .status-chip.interest-button:not(.is-status-active) {
+    border-color: #5d95c6;
+    color: #a9cdec;
+  }
+}
+
+/* Kort bekräftelse längst ner på skärmen (t.ex. efter "Intresserad"). */
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 60;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  width: min(560px, calc(100vw - 32px));
+  padding: 12px 16px;
+  border: 1px solid var(--line-strong);
+  border-left: 4px solid var(--brand);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 6px 24px rgba(22, 32, 42, 0.18);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  transform: translateX(-50%);
+}
+
+.app-toast[hidden] {
+  display: none;
+}
+
+.app-toast.is-error {
+  border-left-color: var(--danger);
+}
+
+.app-toast-text {
+  flex: 1 1 240px;
+}
+
+.app-toast-action {
+  color: var(--brand);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.app-toast-close {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
 .job-footer .job-link .icon {
   width: 14px;
   height: 14px;

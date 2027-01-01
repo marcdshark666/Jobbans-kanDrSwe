@@ -125,6 +125,8 @@ const tenMinutesMs = 10 * 60 * 1000;
 const refreshLimiter = rateLimit({ name: "refresh", max: 5, windowMs: tenMinutesMs });
 const subscriptionLimiter = rateLimit({ name: "subscriptions", max: 5, windowMs: tenMinutesMs });
 const subscriptionTestLimiter = rateLimit({ name: "subscriptions-test", max: 5, windowMs: tenMinutesMs });
+// "Intresserad"-mejl till en själv. Bara jobb som finns i cachen kan skickas, och högst 20 per 10 min.
+const interestLimiter = rateLimit({ name: "interest", max: 20, windowMs: tenMinutesMs });
 // Google Maps-anrop kan kosta pengar.
 const commuteLimiter = rateLimit({ name: "commute", max: 30, windowMs: tenMinutesMs });
 
@@ -971,6 +973,70 @@ async function sendEmailNotifications(jobs = []) {
   }
 }
 
+function isEmailConfigured() {
+  return Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+}
+
+// Hittar jobbet i serverns egen cache. Mejlet byggs bara av cachens data, aldrig av text från
+// webbläsaren, så endpointen kan inte användas för att skicka godtyckligt innehåll.
+function findCachedJob(jobIds = []) {
+  // Ordningen spelar roll: webbläsaren skickar huvudannonsen först.
+  const wanted = (Array.isArray(jobIds) ? jobIds : [jobIds])
+    .slice(0, 20)
+    .map((value) => String(value ?? "").trim())
+    .filter((value) => value && value.length <= 200);
+  if (!wanted.length) {
+    return null;
+  }
+
+  const byId = new Map(state.jobs.map((job) => [job.id, job]));
+  for (const id of wanted) {
+    if (byId.has(id)) {
+      return byId.get(id);
+    }
+  }
+  return null;
+}
+
+function buildInterestEmailHtml(job, baseUrl) {
+  const jobLink = safeHttpUrl(job.link);
+  const siteLink = safeHttpUrl(baseUrl);
+  const rows = [
+    ["Arbetsgivare", job.employer],
+    ["Ort", job.location],
+    ["Kategori", job.category],
+    ["Sista ansökningsdag", job.applicationDeadline || "Ej angiven"],
+  ].filter(([, value]) => String(value ?? "").trim());
+
+  return `
+    <div style="font-family:Arial,sans-serif;background:#f6f6f3;padding:24px;color:#1b2430;">
+      <div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #dcdcd6;border-radius:8px;padding:24px;">
+        <p style="margin:0 0 6px;font-size:13px;color:#5b6670;">Du markerade jobbet som intressant i Läkarjobb Radar</p>
+        <h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#1d4f7c;">${escapeHtml(job.title)}</h1>
+        <table style="border-collapse:collapse;margin:0 0 18px;font-size:14px;">
+          ${rows
+            .map(
+              ([label, value]) =>
+                `<tr><td style="padding:3px 16px 3px 0;color:#5b6670;">${escapeHtml(label)}</td><td style="padding:3px 0;">${escapeHtml(value)}</td></tr>`
+            )
+            .join("")}
+        </table>
+        ${
+          jobLink
+            ? `<p style="margin:0 0 18px;"><a href="${escapeHtml(jobLink)}" style="display:inline-block;background:#1d4f7c;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:4px;font-weight:bold;">Öppna annonsen</a></p>
+               <p style="margin:0 0 18px;font-size:13px;color:#5b6670;word-break:break-all;">${escapeHtml(jobLink)}</p>`
+            : ""
+        }
+        ${
+          siteLink
+            ? `<p style="margin:0;font-size:13px;color:#5b6670;">Jobbet ligger under Intresserad och Bokmärken i ditt konto på <a href="${escapeHtml(siteLink)}" style="color:#1d4f7c;">Läkarjobb Radar</a>.</p>`
+            : ""
+        }
+      </div>
+    </div>
+  `;
+}
+
 function payload() {
   return {
     jobs: state.jobs,
@@ -980,6 +1046,7 @@ function payload() {
     nextScheduledRefreshAt: state.nextScheduledRefreshAt,
     lastError: state.lastError,
     isRefreshing: state.isRefreshing,
+    emailConfigured: isEmailConfigured(),
   };
 }
 
@@ -1146,6 +1213,48 @@ app.post("/api/subscriptions/test", subscriptionTestLimiter, async (req, res) =>
       sentAt: subscription.lastTestedAt,
       subscription: publicSubscriber(subscription),
     });
+  } catch (error) {
+    res.status(500).json({
+      error: error instanceof Error ? error.message : "Okänt fel",
+    });
+  }
+});
+
+// Knappen "Intresserad" på jobbkortet: mejlar annonsens länk till personen själv.
+// Saknas mejltjänst svarar vi 503 not-configured, och webbläsaren öppnar då mejlappen i stället.
+app.post("/api/interest", interestLimiter, async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    if (!looksLikeEmail(email) || email.length > 254) {
+      res.status(400).json({ error: "Ogiltig e-postadress" });
+      return;
+    }
+
+    const job = findCachedJob(req.body?.jobIds);
+    if (!job) {
+      res.status(404).json({ error: "Jobbet finns inte i den senaste listan. Ladda om sidan och försök igen." });
+      return;
+    }
+
+    if (!isEmailConfigured()) {
+      res.status(503).json({ error: "Mailtjänsten är inte konfigurerad just nu.", reason: "not-configured" });
+      return;
+    }
+
+    const baseUrl = process.env.APP_BASE_URL || `http://localhost:${port}`;
+    const result = await sendEmailMessage({
+      to: email,
+      subject: `Intresserad: ${String(job.title ?? "Läkarjobb").slice(0, 140)}`,
+      html: buildInterestEmailHtml(job, baseUrl),
+    });
+
+    if (!result.sent) {
+      console.error(`Intresserad-mejl misslyckades: ${result.reason}`);
+      res.status(502).json({ error: "Mejlet kunde inte skickas just nu.", reason: result.reason });
+      return;
+    }
+
+    res.json({ message: `Länken är mejlad till ${email}.`, sent: true });
   } catch (error) {
     res.status(500).json({
       error: error instanceof Error ? error.message : "Okänt fel",
