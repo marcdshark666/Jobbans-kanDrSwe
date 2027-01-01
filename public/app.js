@@ -3450,11 +3450,18 @@ function getDataAgeDays() {
 
 // Cachen uppdateras två gånger om dagen, alla dagar: 05 och 17 UTC = 06:00 och 18:00 svensk
 // vintertid (se refresh-cache.yml och refreshHoursUtc i src/lib/job-sources.js).
-// En sparad tidpunkt som redan har passerat ersätts med nästa planerade tillfälle.
+// En sparad tidpunkt används bara om den ligger framåt i tiden och på en av schemats tider;
+// cacher byggda med det gamla schemat (var 6:e timme) gav annars fel tid, t.ex. 19:00.
+const REFRESH_HOURS_UTC = [5, 17];
 function getNextRefreshDate() {
   const stored = toDate(state.nextScheduledRefreshAt);
   const now = new Date();
-  if (stored && stored.getTime() > now.getTime()) {
+  if (
+    stored &&
+    stored.getTime() > now.getTime() &&
+    REFRESH_HOURS_UTC.includes(stored.getUTCHours()) &&
+    stored.getUTCMinutes() === 0
+  ) {
     return stored;
   }
 
@@ -3462,7 +3469,7 @@ function getNextRefreshDate() {
   candidate.setUTCMinutes(0, 0, 0);
   for (let step = 0; step < 24 * 8; step += 1) {
     candidate.setUTCHours(candidate.getUTCHours() + 1);
-    if (candidate.getUTCHours() === 5 || candidate.getUTCHours() === 17) {
+    if (REFRESH_HOURS_UTC.includes(candidate.getUTCHours())) {
       return candidate;
     }
   }
