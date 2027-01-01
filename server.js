@@ -1264,6 +1264,16 @@ if (!state.lastUpdated && !isServerless) {
   }
 }
 
+// Är cachen äldre än ett uppdateringsintervall (t.ex. efter att den lokala Tailscale-servern
+// legat nere i flera dagar) hämtas nytt direkt i bakgrunden, i stället för att visa gammal data
+// i upp till 6 h. Servern börjar lyssna direkt och visar den gamla cachen under tiden.
+const cacheAgeMs = state.lastUpdated ? Date.now() - Date.parse(state.lastUpdated) : 0;
+if (!isServerless && state.lastUpdated && !(cacheAgeMs <= refreshIntervalMs)) {
+  refreshJobs({ reason: "startup-stale" }).catch((error) => {
+    console.error("Uppdateringen av gammal cache vid start misslyckades:", error);
+  });
+}
+
 if (!isServerless) {
   setInterval(() => {
     refreshJobs({ reason: "schedule" }).catch((error) => {

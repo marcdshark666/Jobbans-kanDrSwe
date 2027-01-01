@@ -84,9 +84,9 @@ const sources = [
   {
     id: "praktikertjanst",
     name: "Praktikertjänst",
-    url: "https://www.praktikertjanst.se/mer/karriar/lediga-tjanster/",
-    allowHref: ["/mer/karriar/lediga-tjanster/"],
-    requireContext: ["Publicerad", "Sista ansökningsdag"],
+    url: "https://praktikertjanst.teamtailor.com/pages/lediga-jobb-st-lakare",
+    allowHref: ["ledigajobb.praktikertjanst.se/jobs/"],
+    useJobPostingLd: true,
   },
   {
     id: "region-stockholm",
@@ -581,12 +581,60 @@ async function mapWithConcurrency(items, limit, mapper) {
   return results;
 }
 
+// Schema.org JobPosting i annonssidan (t.ex. Teamtailor) ger full titel, ort och län.
+// Används bara för källor med useJobPostingLd: där är listsidans länktext avkortad ("...")
+// och saknar ort, så regionen blev okänd.
+function extractJobPostingLd(html = "") {
+  const $ = cheerio.load(html);
+  const isoDate = (value) => (/^\d{4}-\d{2}-\d{2}/.test(String(value ?? "")) ? String(value).slice(0, 10) : "");
+
+  for (const element of $('script[type="application/ld+json"]').toArray()) {
+    try {
+      const parsed = JSON.parse($(element).contents().text());
+      const items = [].concat(parsed?.["@graph"] ?? parsed);
+      const posting = items.find((item) => [].concat(item?.["@type"]).includes("JobPosting"));
+      if (!posting) {
+        continue;
+      }
+
+      const address = [].concat(posting.jobLocation ?? [])[0]?.address ?? {};
+      return {
+        title: normalizeWhitespace(String(posting.title ?? "")),
+        location: normalizeWhitespace(String(address.addressLocality ?? "")),
+        regionHint: normalizeWhitespace(String(address.addressRegion ?? "")),
+        publishedAt: isoDate(posting.datePosted),
+        applicationDeadline: isoDate(posting.validThrough),
+      };
+    } catch {
+      // Ogiltig JSON-LD: nästa block provas, annars används listsidans uppgifter.
+    }
+  }
+
+  return null;
+}
+
 async function enrichJobFromDetail(job, source) {
   let detailText = "";
   let relatedContactText = "";
 
   try {
     const html = await fetchHtml({ ...source, url: job.link });
+    const posting = source.useJobPostingLd ? extractJobPostingLd(html) : null;
+    if (posting?.title) {
+      job = { ...job, title: posting.title };
+    }
+    if (posting?.location) {
+      job = { ...job, location: posting.location };
+    }
+    if (posting?.regionHint && !job.regionHint) {
+      job = { ...job, regionHint: posting.regionHint };
+    }
+    if (posting?.applicationDeadline && !job.applicationDeadline) {
+      job = { ...job, applicationDeadline: posting.applicationDeadline };
+    }
+    if (posting?.publishedAt && !job.publishedAt) {
+      job = { ...job, publishedAt: posting.publishedAt };
+    }
     detailText = extractDocumentText(html);
 
     let contacts = extractContactEntries(detailText, source.name);
