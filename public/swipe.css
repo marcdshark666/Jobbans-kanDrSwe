@@ -11,7 +11,51 @@
   background: #f6f6f3;
   color: #1d2a36;
   overflow-y: auto;
-  touch-action: pan-y;
+  touch-action: manipulation;
+  overscroll-behavior: contain;
+}
+
+.swipe-stage {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  min-height: 280px;
+}
+
+/* Stämpel som visas under draget: ÖPPNA / HOPPA ÖVER / SPARA. */
+.swipe-stamp {
+  position: absolute;
+  top: 28px;
+  z-index: 2;
+  padding: 6px 12px;
+  border: 3px solid currentColor;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 1.1rem;
+  letter-spacing: 0.06em;
+  pointer-events: none;
+  opacity: 0;
+  transform: rotate(-6deg);
+}
+
+.swipe-stamp[data-dir="right"] {
+  left: 18px;
+  color: #1f7a4d;
+  transform: rotate(-6deg);
+}
+
+.swipe-stamp[data-dir="left"] {
+  right: 18px;
+  color: #9a3b3b;
+  transform: rotate(6deg);
+}
+
+.swipe-stamp[data-dir="up"] {
+  left: 50%;
+  margin-left: -50px;
+  top: 18px;
+  color: #1d4f7c;
+  transform: none;
 }
 
 .swipe-overlay[hidden] {
@@ -33,22 +77,40 @@
 .swipe-card {
   position: relative;
   flex: 1 1 auto;
+  width: 100%;
   min-height: 280px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 22px 20px;
   background: #ffffff;
-  border: 1px solid #d8dde2;
+  border: 2px solid #d8dde2;
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(29, 79, 124, 0.08);
-  transition: transform 0.18s ease-out;
   user-select: none;
+  -webkit-user-select: none;
+  /* Viktigt på telefon: utan detta tar webbläsaren över vertikala drag (uppåtsvepet) och avbryter. */
+  touch-action: none;
   cursor: grab;
 }
 
 .swipe-card.is-saved {
   border-color: #1d4f7c;
+}
+
+.swipe-card[data-drag="right"] {
+  border-color: #1f7a4d;
+  background: #f1faf5;
+}
+
+.swipe-card[data-drag="left"] {
+  border-color: #9a3b3b;
+  background: #fbf3f3;
+}
+
+.swipe-card[data-drag="up"] {
+  border-color: #1d4f7c;
+  background: #f0f5fa;
 }
 
 .swipe-card .swipe-category {
@@ -92,12 +154,12 @@
 
 .swipe-actions {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 8px;
 }
 
 .swipe-actions .swipe-share {
-  grid-column: span 2;
+  grid-column: span 3;
 }
 
 .swipe-action,

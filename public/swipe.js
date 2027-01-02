@@ -1,18 +1,25 @@
 // Svep-läge: går igenom de annonser som just nu passerar valda filter, ett kort i taget.
 // Höger = öppna annonsen (ny flik) och gå vidare. Vänster = hoppa över (ingen ändring sparas).
 // Upp = spara bokmärke utan att öppna. Dela-knappen använder systemets delningsmeny eller kopierar länken.
+// Kortet följer fingret/musen; släpp efter tillräckligt drag så flyger det iväg i riktningen.
 // Texten från skrapade källor sätts alltid med textContent, aldrig innerHTML.
 
-const SWIPE_THRESHOLD = 90;   // pixlar som krävs för att räknas som svep
-const SWIPE_AXIS_RATIO = 1.3; // horisontell/vertikal dominans
+const SWIPE_THRESHOLD = 70;    // pixlar som krävs för att räknas som svep
+const SWIPE_AXIS_RATIO = 1.2;  // dominant riktning (horisontell/vertikal)
+const FLY_MS = 260;            // längd på utflygningen
+
+const ACTION_DIRECTION = { open: "right", skip: "left", save: "up" };
+const STAMP_TEXT = { right: "ÖPPNA", left: "HOPPA ÖVER", up: "SPARA" };
 
 export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob, shareJob, onChange, isSafeUrl }) {
   const button = document.querySelector("#swipeModeButton");
   let overlay = null;
   let queue = [];
   let index = 0;
-  let pointerStart = null;
+  let drag = null;       // { id, x, y }
+  let busy = false;      // under utflygning, ignorera nya inmatningar
   let cardEl = null;
+  let stampEl = null;
 
   function buildOverlay() {
     const root = document.createElement("div");
@@ -32,12 +39,21 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
     closeBtn.addEventListener("click", close);
     top.append(counter, closeBtn);
 
+    const stage = document.createElement("div");
+    stage.className = "swipe-stage";
+
     cardEl = document.createElement("article");
     cardEl.className = "swipe-card";
     cardEl.addEventListener("pointerdown", onPointerDown);
     cardEl.addEventListener("pointermove", onPointerMove);
     cardEl.addEventListener("pointerup", onPointerUp);
     cardEl.addEventListener("pointercancel", onPointerCancel);
+
+    stampEl = document.createElement("div");
+    stampEl.className = "swipe-stamp";
+    stampEl.setAttribute("aria-hidden", "true");
+
+    stage.append(cardEl, stampEl);
 
     const hints = document.createElement("div");
     hints.className = "swipe-hints";
@@ -55,7 +71,7 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
     shareBtn.classList.add("swipe-share");
     actions.append(skipBtn, saveBtn, openBtn, shareBtn);
 
-    root.append(top, cardEl, hints, actions);
+    root.append(top, stage, hints, actions);
     return root;
   }
 
@@ -72,6 +88,20 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
     return queue[index] ?? null;
   }
 
+  function setStamp(direction, strength) {
+    if (!direction || strength <= 0) {
+      stampEl.style.opacity = "0";
+      stampEl.textContent = "";
+      stampEl.dataset.dir = "";
+      cardEl.dataset.drag = "";
+      return;
+    }
+    stampEl.textContent = STAMP_TEXT[direction];
+    stampEl.dataset.dir = direction;
+    stampEl.style.opacity = String(Math.min(1, strength));
+    cardEl.dataset.drag = direction;
+  }
+
   function renderCard() {
     const job = currentJob();
     overlay.querySelector(".swipe-counter").textContent = queue.length
@@ -79,6 +109,11 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
       : "0 annonser";
 
     cardEl.replaceChildren();
+    cardEl.style.transition = "";
+    cardEl.style.transform = "";
+    cardEl.style.opacity = "";
+    setStamp(null, 0);
+
     if (!job) {
       const done = document.createElement("p");
       done.className = "swipe-empty";
@@ -105,57 +140,91 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
       el.textContent = String(text);
       cardEl.append(el);
     }
-    cardEl.classList.toggle("is-saved", isBookmarked(job));
-    const bookmarkNote = document.createElement("p");
-    bookmarkNote.className = "swipe-saved-note";
-    bookmarkNote.textContent = isBookmarked(job) ? "Sparad" : "";
-    cardEl.append(bookmarkNote);
+    const saved = isBookmarked(job);
+    cardEl.classList.toggle("is-saved", saved);
+    const savedNote = document.createElement("p");
+    savedNote.className = "swipe-saved-note";
+    savedNote.textContent = saved ? "Sparad" : "";
+    cardEl.append(savedNote);
   }
 
-  function advance() {
+  function vibrate() {
+    if (navigator.vibrate) navigator.vibrate(12);
+  }
+
+  // Kortet flyger ut i riktningen, sedan görs åtgärden och nästa kort visas.
+  function flyOut(direction, done) {
+    busy = true;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const x = direction === "right" ? w : direction === "left" ? -w : 0;
+    const y = direction === "up" ? -h : 0;
+    cardEl.style.transition = `transform ${FLY_MS}ms ease-in, opacity ${FLY_MS}ms ease-in`;
+    cardEl.style.transform = `translate(${x}px, ${y}px) rotate(${x / 25}deg)`;
+    cardEl.style.opacity = "0";
+    setStamp(direction, 1);
+    window.setTimeout(() => {
+      done();
+      busy = false;
+    }, FLY_MS);
+  }
+
+  function perform(action) {
+    const job = currentJob();
+    if (!job) return;
+    vibrate();
+
+    if (action === "open") {
+      if (isSafeUrl(job.link)) openJob(job);
+    } else if (action === "save") {
+      setBookmarked(job, true);
+      onChange();
+    }
+    // skip: ingen ändring av sparad status
     index += 1;
     renderCard();
   }
 
   function decide(action) {
-    const job = currentJob();
-    if (!job) return;
+    if (busy || !currentJob()) return;
+    flyOut(ACTION_DIRECTION[action], () => perform(action));
+  }
 
-    if (action === "open") {
-      if (isSafeUrl(job.link)) {
-        openJob(job);
-      }
-      advance();
-      return;
-    }
-    if (action === "save") {
-      setBookmarked(job, true);
-      onChange();
-      advance();
-      return;
-    }
-    // skip: ingen ändring av sparad status
-    advance();
+  function snapBack() {
+    cardEl.style.transition = "transform 200ms ease-out, opacity 200ms";
+    cardEl.style.transform = "";
+    setStamp(null, 0);
+    window.setTimeout(() => {
+      cardEl.style.transition = "";
+    }, 220);
   }
 
   function onPointerDown(event) {
-    pointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId };
+    if (busy || !currentJob()) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    cardEl.style.transition = "";
     cardEl.setPointerCapture?.(event.pointerId);
   }
 
   function onPointerMove(event) {
-    if (!pointerStart || pointerStart.id !== event.pointerId) return;
-    const dx = event.clientX - pointerStart.x;
-    const dy = event.clientY - pointerStart.y;
-    cardEl.style.transform = `translate(${dx}px, ${dy}px) rotate(${dx / 30}deg)`;
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    cardEl.style.transform = `translate(${dx}px, ${dy}px) rotate(${dx / 25}deg)`;
+
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    if (absX > absY * SWIPE_AXIS_RATIO && dx > 0) setStamp("right", absX / SWIPE_THRESHOLD);
+    else if (absX > absY * SWIPE_AXIS_RATIO && dx < 0) setStamp("left", absX / SWIPE_THRESHOLD);
+    else if (absY > absX * SWIPE_AXIS_RATIO && dy < 0) setStamp("up", absY / SWIPE_THRESHOLD);
+    else setStamp(null, 0);
   }
 
   function onPointerUp(event) {
-    if (!pointerStart || pointerStart.id !== event.pointerId) return;
-    const dx = event.clientX - pointerStart.x;
-    const dy = event.clientY - pointerStart.y;
-    pointerStart = null;
-    cardEl.style.transform = "";
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    drag = null;
 
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
@@ -163,12 +232,15 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
       decide(dx > 0 ? "open" : "skip");
     } else if (-dy >= SWIPE_THRESHOLD && absY > absX * SWIPE_AXIS_RATIO) {
       decide("save");
+    } else {
+      snapBack();
     }
   }
 
   function onPointerCancel() {
-    pointerStart = null;
-    cardEl.style.transform = "";
+    if (!drag) return;
+    drag = null;
+    snapBack();
   }
 
   function onKey(event) {
@@ -181,6 +253,7 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
   function open() {
     queue = getJobs();
     index = 0;
+    busy = false;
     if (!overlay) {
       overlay = buildOverlay();
       document.body.append(overlay);
