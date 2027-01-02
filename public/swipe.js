@@ -11,7 +11,7 @@ const FLY_MS = 260;            // längd på utflygningen
 const ACTION_DIRECTION = { open: "right", skip: "left", save: "up" };
 const STAMP_TEXT = { right: "ÖPPNA", left: "HOPPA ÖVER", up: "SPARA" };
 
-export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob, shareJob, onChange, isSafeUrl }) {
+export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob, shareJob, onChange, isSafeUrl, clearFilters, hasActiveFilters }) {
   const button = document.querySelector("#swipeModeButton");
   let overlay = null;
   let queue = [];
@@ -32,12 +32,26 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
     top.className = "swipe-top";
     const counter = document.createElement("span");
     counter.className = "swipe-counter";
+    const filterNote = document.createElement("span");
+    filterNote.className = "swipe-filter-note";
+    filterNote.hidden = true;
+    const showAllBtn = document.createElement("button");
+    showAllBtn.type = "button";
+    showAllBtn.className = "ghost-button swipe-show-all";
+    showAllBtn.textContent = "Visa alla";
+    showAllBtn.addEventListener("click", showAll);
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "ghost-button swipe-close";
     closeBtn.textContent = "Stäng";
     closeBtn.addEventListener("click", close);
-    top.append(counter, closeBtn);
+    const topRight = document.createElement("div");
+    topRight.className = "swipe-top-right";
+    topRight.append(showAllBtn, closeBtn);
+    top.append(counter, topRight);
+    const filterRow = document.createElement("div");
+    filterRow.className = "swipe-filter-row";
+    filterRow.append(filterNote);
 
     const stage = document.createElement("div");
     stage.className = "swipe-stage";
@@ -71,8 +85,24 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
     shareBtn.classList.add("swipe-share");
     actions.append(skipBtn, saveBtn, openBtn, shareBtn);
 
-    root.append(top, stage, hints, actions);
+    root.append(top, filterRow, stage, hints, actions);
     return root;
+  }
+
+  // Visar att urvalet är filtrerat, så det syns varför det inte är alla annonser.
+  function updateTopInfo() {
+    const filtered = typeof hasActiveFilters === "function" && hasActiveFilters();
+    const note = overlay.querySelector(".swipe-filter-note");
+    note.hidden = !filtered;
+    note.textContent = filtered ? "Filtrerat urval: bara annonser som matchar valda filter" : "";
+  }
+
+  function showAll() {
+    if (typeof clearFilters === "function") clearFilters();
+    queue = getJobs();
+    index = 0;
+    updateTopInfo();
+    renderCard();
   }
 
   function makeButton(label, onClick) {
@@ -121,6 +151,12 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
         ? "Klart. Inga fler annonser i det här urvalet."
         : "Inga annonser matchar dina filter.";
       cardEl.append(done);
+      const again = document.createElement("button");
+      again.type = "button";
+      again.className = "ghost-button swipe-action";
+      again.textContent = "Visa alla annonser";
+      again.addEventListener("click", showAll);
+      cardEl.append(again);
       cardEl.classList.remove("is-saved");
       return;
     }
@@ -260,6 +296,7 @@ export function createSwipeMode({ getJobs, isBookmarked, setBookmarked, openJob,
     }
     overlay.hidden = false;
     document.addEventListener("keydown", onKey);
+    updateTopInfo();
     renderCard();
     overlay.querySelector(".swipe-close")?.focus();
   }

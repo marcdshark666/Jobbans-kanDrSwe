@@ -3963,6 +3963,16 @@ createSwipeMode({
   },
   onChange: () => render(),
   isSafeUrl: (value) => safeUrl(value) !== "#",
+  clearFilters: () => elements.clearFiltersButton?.click(),
+  hasActiveFilters: () =>
+    state.activeTemplates.size > 0 ||
+    state.activePipeline !== "all" ||
+    state.activeAgeFilter !== "all" ||
+    state.activeCategories.size > 0 ||
+    state.activeSpecialties.size > 0 ||
+    state.activeEmployers.size > 0 ||
+    state.activeSources.size > 0 ||
+    state.searchQuery.trim() !== "",
 });
 
 render();

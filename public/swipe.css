@@ -74,6 +74,25 @@
   color: #4a5a68;
 }
 
+.swipe-top-right {
+  display: flex;
+  gap: 8px;
+}
+
+.swipe-show-all {
+  min-height: 44px;
+}
+
+.swipe-filter-row:empty,
+.swipe-filter-note[hidden] {
+  display: none;
+}
+
+.swipe-filter-note {
+  font-size: 0.85rem;
+  color: #8a5a12;
+}
+
 .swipe-card {
   position: relative;
   flex: 1 1 auto;
